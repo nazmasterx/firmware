@@ -2486,6 +2486,9 @@ var CONF_CMDS = [
     /^lldp\s+(on|off)$/,
     /^bw\s+(in|out)\s+\d+\s+\S+$/,
     /^storm\s+\d+\s+(bcast|mcast|ucast|umcast)\s+(off|\d+\s+(pps|kbps))$/,
+    /^qos\s+(on|off)$/,
+    /^qos\s+pcp\s+[0-7]\s+[0-7]$/,
+    /^qos\s+queue\s+[1-9]\s+[0-7]\s+(sp|[1-9]\d?|1[01]\d|12[0-7])$/,
 ];
 
 function isConfCmd(line) {
@@ -5325,8 +5328,9 @@ var CONF_OVERWRITE = [
     /^stp\s+(prio|hello|maxage|fwd|txhold|version|pathcost|bpdu)\b/,
     /^stp\s+(port\s+\d{1,2}|lag\s+[1-4])\s+(edge|cost|prio|guard|filter|p2p)\b/,
     /^igmp\b/, /^mtu\s+\d{1,2}\b/, /^storm\s+\d{1,2}\s+(bcast|mcast|ucast|umcast)\b/,
+    /^qos\s+pcp\s+[0-7]\b/, /^qos\s+queue\s+[1-9]\s+[0-7]\b/,
 ];
-var CONF_TOGGLE = [/^(syslog)\s+(on|off)$/, /^(ntp)\s+(on|off)$/, /^(stp)\s+(on|off)$/, /^(lldp)\s+(on|off)$/, /^(stp\s+(port\s+\d{1,2}|lag\s+[1-4]))\s+(on|off)$/];
+var CONF_TOGGLE = [/^(qos)\s+(on|off)$/, /^(syslog)\s+(on|off)$/, /^(ntp)\s+(on|off)$/, /^(stp)\s+(on|off)$/, /^(lldp)\s+(on|off)$/, /^(stp\s+(port\s+\d{1,2}|lag\s+[1-4]))\s+(on|off)$/];
 
 function mergeConf(base, texts) {
     var conf = base.slice();
@@ -5370,6 +5374,18 @@ function mergeConf(base, texts) {
             }
             if (line === "ip dhcp") drop(/^(netmask|gw|dns server) /);
             if (!isConfCmd(line)) return;
+            // A lower strict queue also promotes queue 7. Record that
+            // side effect even if a later edit replaces the lower queue.
+            if ((m = line.match(/^qos queue ([1-9]) ([0-6]) (.+)$/))) {
+                var groupKey = "qos queue " + m[1] + " ";
+                var strictAt = conf.lastIndexOf(groupKey + m[2] + " sp");
+                if (m[3] === "sp" || (strictAt >= 0 && !conf.slice(strictAt + 1).some(function(c) {
+                    return c.indexOf(groupKey + "7 ") === 0;
+                }))) {
+                    drop(new RegExp("^" + groupKey + "7 "));
+                    conf.push(groupKey + "7 sp");
+                }
+            }
             if ((m = line.match(/^port (\d{1,2}) name$/))) {
                 drop(new RegExp("^port " + m[1] + " name( |$)"));
                 return;

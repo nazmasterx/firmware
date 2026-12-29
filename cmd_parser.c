@@ -20,6 +20,7 @@
 #include "rtl837x_bandwidth.h"
 #include "rtl837x_lldp.h"
 #include "rtl837x_storm.h"
+#include "rtl837x_qos.h"
 #include "rtl837x_trap.h"
 #include "rtl837x_cabletest.h"
 #include "sfp.h"
@@ -1725,6 +1726,60 @@ err:
 	cmd_error("usage: storm [<port> bcast|mcast|ucast|umcast <rate> pps|kbps|off]\n");
 }
 
+/* The configuration writer uses canonical decimal tokens. Reject a
+ * numeric prefix with extra characters instead of changing a queue. */
+static uint8_t qos_number(uint8_t word)
+{
+	__xdata uint8_t start, n;
+	start = cmd_words_b[word];
+	n = atoi_byte(start);
+	if (!n || (n > 1 && cmd_buffer[start] == '0'))
+		return 0;
+	return !cmd_buffer[start + n] || cmd_buffer[start + n] == ' ';
+}
+
+static void parse_qos(void)
+{
+	__xdata uint8_t port, idx, weight, ok;
+
+	if (cmd_words_len == 1) {
+		qos_show();
+		return;
+	}
+	if (cmd_words_len == 2 && (cmd_compare(1, "on") || cmd_compare(1, "off"))) {
+		ok = qos_dot1q_set(cmd_compare(1, "on"));
+	} else if (cmd_words_len == 4 && cmd_compare(1, "pcp")) {
+		if (!qos_number(2) || atoi_results_u8 >= QOS_PRIORITIES)
+			goto err;
+		idx = atoi_results_u8;
+		if (!qos_number(3) || atoi_results_u8 >= QOS_PRIORITIES)
+			goto err;
+		ok = qos_pcp_set(idx, atoi_results_u8);
+	} else if (cmd_words_len == 5 && cmd_compare(1, "queue")) {
+		if (!qos_number(2) || !cmd_parse_port_separator(cmd_words_b[2]))
+			goto err;
+		port = atoi_results_u8;
+		if (!qos_number(3) || atoi_results_u8 >= QOS_QUEUES)
+			goto err;
+		idx = atoi_results_u8;
+		if (cmd_compare(4, "sp")) {
+			weight = SCHED_Q_STRICT;
+		} else {
+			if (!qos_number(4) || !atoi_results_u8 || atoi_results_u8 > QOS_WEIGHT_MAX)
+				goto err;
+			weight = atoi_results_u8;
+		}
+		ok = qos_queue_set(port, idx, weight);
+	} else {
+		goto err;
+	}
+	if (!ok)
+		cmd_error("QoS unconfirmed. Recheck queue 7 and hardware status.\n");
+	return;
+err:
+	cmd_error("qos [on|off|pcp <0-7> <0-7>|queue <port> <0-7> <1-127|sp>]\n");
+}
+
 void parse_syslog(void)
 {
 	if (cmd_words_len < 2) // no argument -> print status
@@ -2143,6 +2198,8 @@ void cmd_parser(void) __banked
 			parse_temp();
 		} else if (cmd_compare(0, "storm")) {
 			parse_storm();
+		} else if (cmd_compare(0, "qos")) {
+			parse_qos();
 		} else if (cmd_compare(0, "version")) {
 			print_sw_version();
 		} else if (cmd_compare(0, "history")) {
