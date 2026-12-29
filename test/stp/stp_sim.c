@@ -2539,6 +2539,85 @@ static void scen_loop_returns_while_learning(void)
 	check_state(7, 1, "a returned frame during learning takes it back to discarding");
 }
 
+static void scen_loop_agreement(void)
+{
+	struct sim_bpdu own = loop_from_port8();
+	struct sim_bpdu agree = {
+		.port = 7, .root_prio = 0x40, .root_cost = 22000,
+		.br_prio = 0x80, .port_id = 3, .flags = 0x78
+	};
+	uint16_t count;
+
+	printf("74. a neighbour's agreement cannot shorten a loop hold\n");
+	loop_ports_ready();
+	memcpy(agree.root_mac, ROOT_MAC, 6);
+	memcpy(agree.br_mac, PEER_MAC, 6);
+	bpdu_in(&own);
+	count = stp_tc_count;
+	bpdu_in(&agree);
+	check_state(7, 1, "root-role agreement leaves the held peer discarding");
+	check(stp_loop_held[7] && (stp_backup & (1 << 7)) && stp_tc_count == count,
+	      "the hold survives without signalling a topology change");
+	follow_root(16);
+	check_state(7, 2, "the held peer reaches learning after the first delay");
+	agree.flags = 0x44;
+	bpdu_in(&agree);
+	check_state(7, 2, "alternate-role agreement does not bypass learning");
+	follow_root(15);
+	check_state(7, 3, "the peer forwards after both normal delays");
+	check(!stp_loop_held[7] && !(stp_backup & (1 << 7)), "both loop markers clear");
+}
+
+static void scen_loop_proposal(void)
+{
+	struct sim_bpdu own = loop_from_port8();
+	struct sim_bpdu prop = root_on(7);
+
+	printf("75. a superior proposal cannot release a newly held root port\n");
+	loop_ports_ready();
+	prop.root_prio = 0x20;
+	prop.flags = 0x3e;
+	bpdu_in(&own);
+	check(stp_rbwhile[7] == 2 * stp_hello_s * STP_HZ, "the recent-backup timer starts immediately");
+	bpdu_in(&prop);
+	check(stp_root_port == 7, "the superior proposal wins root election");
+	check_state(7, 1, "the root port stays blocked even before the next timer tick");
+	check(stp_loop_held[7], "root selection preserves the loop hold");
+	for (int i = 0; i < 31; i++) {
+		bpdu_in(&prop);
+		secs(1);
+		if (i == 15)
+			check_state(7, 2, "the new root port observes the learning delay");
+	}
+	check_state(7, 3, "the root port eventually recovers despite repeated proposals");
+}
+
+static void scen_loop_carrier_loss(void)
+{
+	struct sim_bpdu own = loop_from_port8();
+	struct sim_bpdu prop = root_on(7);
+
+	printf("76. a reconnected backup port respects the recent-backup interval\n");
+	loop_ports_ready();
+	bpdu_in(&own);
+	tick(2);
+	links_set((1 << 0) | (1 << 8));
+	follow_root(1);
+	check(!stp_loop_held[7] && !(stp_backup & (1 << 7)), "carrier loss clears the old loop hold");
+	links_set((1 << 0) | (1 << 7) | (1 << 8));
+	follow_root(1);
+	prop.root_prio = 0x20;
+	prop.flags = 0x3e;
+	bpdu_in(&prop);
+	check(stp_root_port == 7 && stp_rbwhile[7], "the new root port is still a recent backup");
+	check_state(7, 1, "the proposal cannot bypass the recent-backup timer");
+	for (int i = 0; i < 5; i++) {
+		bpdu_in(&prop);
+		secs(1);
+	}
+	check_state(7, 3, "rapid forwarding resumes once the timer expires");
+}
+
 static void scen_loop_peer_heard_bpdu(void)
 {
 	struct sim_bpdu own = loop_from_port8();
@@ -2731,6 +2810,9 @@ int main(int argc, char **argv)
 	scen_root_port_needs_link();
 	scen_loop_peer_edge_recovery();
 	scen_loop_returns_while_learning();
+	scen_loop_agreement();
+	scen_loop_proposal();
+	scen_loop_carrier_loss();
 	scen_loop_peer_heard_bpdu();
 	scen_loop_peer_autoedge_off();
 	scen_mikrotik_wire_capture();
