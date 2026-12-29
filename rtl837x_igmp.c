@@ -145,6 +145,20 @@ static void forget_routers(void)
 	igmp_rports = 0;
 }
 
+/* A link can bounce between IGMP frames. Forget the old querier on
+ * every VLAN as soon as the main loop consumes the link-change latch.
+ * Other live members of the same aggregate retain their own bits. */
+void igmp_link_change(__xdata uint16_t changed) __banked
+{
+	if (!(changed & igmp_rports))
+		return;
+	for (uint8_t i = 0; i < ROUTER_VLANS; i++)
+		routers[i].ports &= ~changed;
+	igmp_rports &= ~changed;
+	if (!igmp_rports)
+		igmp_filter();
+}
+
 static uint16_t router_ports(uint16_t link, __xdata uint16_t learned)
 {
 	__xdata uint8_t slot = ROUTER_VLANS, empty = ROUTER_VLANS;
