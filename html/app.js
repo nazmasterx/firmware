@@ -239,6 +239,7 @@ var LANG = {
         iso_intro: "A frame entering a port may only leave through the ports ticked in its row. Isolation is decided before forwarding, so a port that is not ticked is unreachable directly, whatever the address table says.",
         iso_legend: "The cell of the port itself is always allowed. A port number in red marks a port that is not fully open.",
         lag_hash: "Hash:",
+        lag_nohash: "Choose at least one hash field before applying a group.",
         lag_note: "A LAG needs at least one member to be saved in the startup config; applying an empty group clears it.",
         lacp_heading: "LACP (802.3ad)",
         lag_mode: "Mode",
@@ -4443,6 +4444,22 @@ function buildLag() {
             }), document.createTextNode(" " + f + " ")]));
         });
         card.appendChild(hr);
+        [
+            ["L2", 0x06], ["L2 + L3", 0x1e], ["L2 + L3 + L4", 0x7e]
+        ].forEach(function(profile, index) {
+            var fields = HASHF.filter(function(f, i) { return profile[1] & (1 << i) });
+            card.appendChild(h("button", {
+                type: "button", class: "ctl", text: profile[0],
+                id: "lgPreset" + g + (index === 2 ? "" : "-" + index),
+                style: "margin:0 8px 6px 0", title: fields.join(" + "),
+                onclick: function() {
+                    HASHF.forEach(function(f) {
+                        $("lg" + g + "h" + f).checked = fields.includes(f);
+                    });
+                    card.dataset.dirty = "1";
+                }
+            }));
+        });
         card.appendChild(h("button", { class: "ctl pri", text: t("c_apply"),
             onclick: function() {
                 lagApply(g)
@@ -4474,6 +4491,8 @@ function lagLoad() {
             $("lgs" + g).textContent = l.type == "lacp" ? t("lacp_agg") + " " + (l.valid ? l.aggregator : "(" + t("lacp_neg") + ")") + ", " + t("lacp_members") + " " + l.active_members.join(" ") : "";
             lacpCfg[g] = l.type=="lacp";
             var hash = parseInt(l.hash, 16);
+            // Match the firmware's default when creating a new group only.
+            if (!l.members.length && (hash === 0 || hash === 0x3f)) hash = 0x7e;
             HASHF.forEach(function(f, i) {
                 $("lg" + g + "h" + f).checked = !!((hash >> i) & 1)
             });
@@ -4521,8 +4540,13 @@ function lagApply(g) {
             nh++;
         }
     });
+    if (n && !nh) {
+        $("lgm" + g).closest(".card").dataset.dirty = "1";
+        toast(t("lag_nohash"), "err");
+        return;
+    }
     var cmds = pre.concat([cmd]);
-    if (nh) cmds.push(hcmd);
+    if (n) cmds.push(hcmd);
     postCmds(cmds).then(lagLoad).catch(function() {});
 }
 var lagPoller = new Poller(function() {
