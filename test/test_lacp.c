@@ -117,6 +117,12 @@ _Static_assert(sizeof(struct rtl_tag) == 8, "rtl tag must be 8");
 
 /* ---------- TX capture ---------- */
 
+static int no_partner(const struct wire_info *p)
+{
+	return !p->sys_prio && !p->port_prio && !p->key && !p->port
+	       && !memcmp(p->sys, "\0\0\0\0\0\0", MAC_ADDR_LEN);
+}
+
 static struct wire_pdu_out last_tx[10];
 static int tx_count[10];
 
@@ -295,6 +301,10 @@ int main(int argc, char **argv)
 	CHECK(hw_members == 0 && lacp_agg_valid[0] == 0,
 	      "T7 expiry: members drop to 0 and aggregator is released");
 
+	CHECK(lacp_rx_state[0] == LACP_RX_DEFAULTED && lacp_rx_count[0] > 0
+	      && no_partner(&last_tx[0].partner),
+	      "T7b expired peer is absent from the next Partner TLV");
+
 	/* T8: re-convergence with a NEW partner system after release */
 	/* (needs a fresh announce first so the echo below carries current state) */
 	step(4 * 0x0100 + 8);		/* let periodic TX refresh last_tx */
@@ -439,10 +449,14 @@ int main(int argc, char **argv)
 	      && lacp_rx_count[4] == 0 && !memcmp(lacp_partner_sys[4], "\0\0\0\0\0\0", MAC_ADDR_LEN),
 	      "T20 release: partner state, rx state, counter and system cleared");
 
-	/* T21: applying the same candidate set again (the LAG page resends it
-	 * with every Apply) must not tear the trunk down and renegotiate. */
+	int sent_before_readd = tx_count[4];
 	lacp_lag_set(1, 0x0030);
 	step(8);
+	CHECK(tx_count[4] > sent_before_readd && no_partner(&last_tx[4].partner),
+	      "T20b re-adding a group starts with no previous partner priorities");
+
+	/* T21: applying the same candidate set again (the LAG page resends it
+	 * with every Apply) must not tear the trunk down and renegotiate. */
 	for (int r = 0; r < 2; r++) {
 		partner_frame(4, SYS_A, P_ACT|P_AGG|P_TO|P_SYNC, 1);
 		partner_frame(5, SYS_A, P_ACT|P_AGG|P_TO|P_SYNC, 1);
@@ -508,6 +522,13 @@ int main(int argc, char **argv)
 	      && !(lacp_actor_state[5] & P_SYNC),
 	      "T25 link down: port leaves the trunk without waiting for the timeout");
 
+	/* A previously queued PDU can be dispatched after the link event. */
+	uint16_t rx5 = lacp_rx_count[5];
+	partner_frame_trap(5, SYS_A, P_ACT|P_AGG|P_TO|P_SYNC, 1);
+	CHECK(lacp_rx_count[5] == rx5 && lacp_rx_state[5] == LACP_RX_PORT_DISABLED
+	      && hw_members_lag[1] == 0x0010 && !(lacp_actor_state[5] & P_SYNC),
+	      "T25b delayed PDU cannot restore a link without carrier");
+
 	int txc5 = tx_count[5];
 	hw_links = 0x0030;
 	lacp_link_change(0);
@@ -515,6 +536,7 @@ int main(int argc, char **argv)
 	CHECK(tx_count[5] > txc5 && lacp_rx_state[5] == LACP_RX_EXPIRED
 	      && (last_tx[5].partner.state & P_TO),
 	      "T26 link up: LACPDU sent at once, partner assumed on short timeout");
+	CHECK(no_partner(&last_tx[5].partner), "T26c fresh link does not echo the old peer");
 	partner_frame(5, SYS_A, P_ACT|P_AGG|P_TO|P_SYNC, 1);
 	step(8);
 	partner_frame(5, SYS_A, P_ACT|P_AGG|P_TO|P_SYNC, 1);
@@ -525,10 +547,16 @@ int main(int argc, char **argv)
 
 	int txc0 = tx_count[4];
 	lacp_lag_set(1, 0x0010);
-	step(4 * LACP_FAST_PERIODIC + 8);
-	int silent = tx_count[4] == txc0;
+	/* Stay down longer than the receive timeout plus one transmission. */
+	step(4 * (LACP_SHORT_TIMEOUT + LACP_FAST_PERIODIC) + 16);
+	int silent = tx_count[4] == txc0 && lacp_rx_state[4] == LACP_RX_PORT_DISABLED;
 	hw_links = 0x0010;
 	lacp_link_change(0);
+	step(4);
+	CHECK(lacp_rx_state[4] == LACP_RX_EXPIRED && tx_count[4] > txc0,
+	      "T28b a port initialised down notices the next up event");
+	/* Establish the slow rate explicitly before asking for fast PDUs. */
+	partner_frame(4, SYS_A, P_ACT|P_AGG|P_SYNC, 1);
 	step(4 * LACP_FAST_PERIODIC + 8);
 	int txc4 = tx_count[4];
 	step(4 * LACP_FAST_PERIODIC + 8);
