@@ -61,3 +61,21 @@ fires — so it drops straight into CI.
 
 Good next targets (pure logic, high finding density): `cmd_parser.c` (C6/C8),
 the HTTP header parser in `httpd/httpd.c` (S1), `dhcp.c` (S5).
+
+## Browser and virtual flash check
+
+Build a six-port Hasivo or nine-port KeepLiNK image with the stock static
+configuration. Install Python Playwright with Chromium and place rtl51
+(with the boot and write-flash options) on PATH. From the repository root run
+
+```sh
+python3 test/rtl51_smoke.py output/rtlplayground.bin
+```
+
+Use `--rtl51` or `--chromium` for other executable locations. The script
+uses temporary flash with a synthetic MAC, an ephemeral loopback listener
+and a fresh browser per boot. It applies changes away from management port
+1, verifies the save preview and the cleared log, and starts a new emulator
+from the exported flash to check the saved state. Run separately from the
+fast host tests. Physical links, a live LACP peer, and OEM upgrades are
+outside the simulation.
