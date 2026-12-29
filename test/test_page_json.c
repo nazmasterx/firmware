@@ -77,6 +77,30 @@ static void make_vlan(uint16_t vid, uint16_t members, uint16_t tagged)
 	vlan_create();
 }
 
+static void t_history(void)
+{
+	extern uint8_t cmd_history[CMD_HISTORY_SIZE];
+	extern uint16_t cmd_history_ptr, cmd_history_revision;
+	memset(cmd_history, 0, CMD_HISTORY_SIZE);
+	cmd_history_ptr = 0;
+	cmd_history_revision = 12345;
+	send_cmd_log();
+	CHECK(!*body() && strstr((char *)outbuf, "X-Log-Revision: 12345\r\n"), "empty log with revision");
+	memset(cmd_history, 'x', CMD_HISTORY_SIZE - 1);
+	cmd_history[CMD_HISTORY_SIZE - 2] = '\n';
+	cmd_history_ptr = CMD_HISTORY_SIZE - 1;
+	send_cmd_log();
+	CHECK(strlen(body()) == CMD_HISTORY_SIZE - 1 && strstr((char *)outbuf, "X-Log-Full: 0"),
+	      "last byte free retains the first line");
+	cmd_history[CMD_HISTORY_SIZE - 1] = '\n';
+	cmd_history_ptr = 0;
+	memcpy(cmd_history, "tail\nport 2 on\n", 15);
+	send_cmd_log();
+	CHECK(strstr(body(), "port 2 on\n") && !has("tail") && strstr((char *)outbuf, "X-Log-Full: 1"),
+	      "wrapped ring reports lost history and omits the partial line");
+	memset(cmd_history, 0, CMD_HISTORY_SIZE);
+}
+
 static void t_vlan(void)
 {
 	printf("[test] /vlan.json shows what vlan_create and pvid wrote\n");
@@ -309,6 +333,7 @@ static void t_ports(void)
 int main(void)
 {
 	printf("== httpd/page_impl.c JSON tests ==\n");
+	t_history();
 	t_vlan();
 	t_lag_check();
 	t_vlanlist();

@@ -999,6 +999,7 @@ newdata:
 		__xdata uint8_t *q = p;
 		while (*p && !is_separator(*p))
 			p++;
+		__xdata uint8_t query = *p == '?';
 		*p = NUL;
 		dbg_string_x(q);
 		dbg_char('\n');
@@ -1064,6 +1065,15 @@ newdata:
 			} else if (is_word(q, "/cmd_log")) {
 				send_cmd_log();
 			} else if (is_word(q, "/cmd_log_clear")) {
+				/* Preserve the original no-query route for legacy clients. */
+				if (query) {
+					__xdata uint8_t *rev = q + sizeof("/cmd_log_clear");
+					if (!strstart(rev, "rev=") || parse_short(rev + 4)
+					    || short_parsed != cmd_history_revision) {
+						slen = strtox(outbuf, "HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n");
+						goto do_send;
+					}
+				}
 				clear_command_history();
 				slen = strtox(outbuf, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
 			} else if (is_word(q, "/reset")) {
