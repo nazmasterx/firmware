@@ -312,8 +312,11 @@ Object representing static and LACP lags
 | `port` | Physical port number
 | `name` | User entered name
 | `isSFP` | Is SFP port
-| `enabled` | Is port enabled/disabled in the firmware
-| `adv` | List of advertised link modes
+| `enabled` | PHY powered on for copper, module present for SFP
+| `sfpMode` | Requested SFP mode, independent of link and module presence. 0 = auto, 1 = 100M, 2 = 1G, 3 = 2.5G, 5 = 10G
+| `copper10G` | True on 10G-capable external copper PHYs, including when advertising a lower rate. Omitted otherwise
+| `fixed` | True for a fixed link with no adjustable PHY. Omitted otherwise
+| `adv` | Advertised link modes, including `5G` and `10G` on capable PHYs
 | `mtu` | Maximum Transmission Unit
 
 ## stp

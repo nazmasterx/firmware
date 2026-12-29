@@ -358,6 +358,12 @@ void phy_set_speed(void) __banked
 		case PHY_SPEED_2G5:
 			print_string("2G5");
 			break;
+		case PHY_SPEED_5G:
+			print_string("5G");
+			break;
+		case PHY_SPEED_10G:
+			print_string("10G");
+			break;
 		default:
 			print_string("UNKNOWN");
 			break;

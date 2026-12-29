@@ -13,6 +13,9 @@
 #include "rtl837x_regs.h"
 #include "rtl837x_port.h"
 #include "machine.h"
+#include "phy.h"
+#include "sfp.h"
+#include "rtl837x_sfr.h"
 #include "page_impl.h"
 #include <test/support.h>
 #include <test/hw_mock.h>
@@ -242,6 +245,46 @@ static void t_status_counters(void)
 	CHECK(balanced(), "valid JSON");
 }
 
+/* Give every copper port the same MMD 7.32 value so that a set bit alone
+ * cannot turn an internal 2.5G PHY into a 10G port. */
+static uint16_t mgbase, power;
+void phy_read(uint8_t phy_id, uint8_t dev_id, uint16_t reg)
+{
+	uint16_t v = 0;
+	if (dev_id == PHY_MMD_AN && reg == PHY_ANEG_MGBASE_CTRL) v = mgbase;
+	if (dev_id == PHY_MMD31 && reg == 0xa610 && phy_id == MAC_SDS0) v = power;
+	SFR_DATA_U16 = v;
+	SFR_DATA_8 = v >> 8;
+	SFR_DATA_0 = v;
+}
+
+static void t_ports(void)
+{
+	hw_reset(); out_reset();
+	mgbase = 0x7181;
+	power = 0x2040;
+	sfp_pins_last = 0xff;
+	sfp_speed[1] = SFP_SPEED_10G;
+	send_ports();
+	CHECK(balanced() && count("\"port\":") == 9, "all nine ports fit");
+	CHECK(count("\"copper10G\":true") == 1, "only the external PHY supports 10G");
+	CHECK(count("\"adv\":[\"10G\",\"5G\",\"2.5G\"]") == 1, "10G, 5G and 2.5G advertised");
+	CHECK(count("\"adv\":[\"2.5G\"]") == 7, "internal PHY rates unchanged");
+	CHECK(has("\"sfpMode\":5,\"enabled\":false"), "the SFP rate survives an empty cage");
+	CHECK(count("\"enabled\":true") == 8, "unrelated control bits leave copper enabled");
+
+	mgbase = 0x6101;
+	power |= 0x0800;
+	sfp_speed[1] = SFP_SPEED_AUTO;
+	send_ports();
+	CHECK(has("\"enabled\":false,\"adv\":[\"5G\"]"), "power down preserves 5G advertisement");
+	CHECK(has("\"sfpMode\":0"), "SFP auto is reported explicitly");
+	mgbase = 0x7001;
+	power = 0;
+	send_ports();
+	CHECK(has("\"enabled\":true,\"adv\":[\"10G\"]"), "10G only");
+}
+
 int main(void)
 {
 	printf("== httpd/page_impl.c JSON tests ==\n");
@@ -252,6 +295,7 @@ int main(void)
 	t_status_counters();
 	t_status_macs();
 	t_config();
+	t_ports();
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed ? 1 : 0;
 }
