@@ -53,6 +53,12 @@ var LANG = {
         c_yes: "yes",
         c_no: "no",
         d_system: "System",
+        d_links: "Active links",
+        d_received: "RX packets/s",
+        d_sent: "TX packets/s",
+        d_faults: "New RX/TX errors",
+        d_updated: "Last sample {time}",
+        d_stale: "Waiting for a complete port sample",
         d_traffic: "Traffic",
         d_traffic_h: "packets/s, live",
         d_txpps: "TX pps",
@@ -2715,6 +2721,18 @@ function byPort(a) {
     })
 }
 
+// Large counters arrive as hex strings. Subtract before conversion to
+// Number and wait for a new baseline after a reset or a long pause.
+function sampleRates(p, previous, seconds) {
+    if (!previous || previous.port !== p.port || seconds < 0.2 || seconds > 15) return null;
+    var delta = ["rxG", "txG", "rxB", "txB"].map(function(k) {
+        return BigInt(p[k]) - BigInt(previous[k]);
+    });
+    if (delta.some(function(n) { return n < 0 })) return null;
+    return {rx: Number(delta[0]) / seconds, tx: Number(delta[1]) / seconds,
+        errors: Number(delta[2] + delta[3])};
+}
+
 function pollStatus() {
     return Promise.all([
         getJSON("/ports.json"),
@@ -2722,6 +2740,10 @@ function pollStatus() {
     ]).then(function([s,t]) {
         byPort(s);
         byPort(t);
+        // Neither endpoint promises that a truncated list is complete.
+        if (!s.length || s.length !== t.length || (S.n && s.length !== S.n) ||
+            s.some(function(p, i) { return p.port !== i + 1 || p.port !== t[i].port }))
+            throw new Error("Incomplete port sample");
         s = s.map((item,i) => ({ ...item, ...t[i]}));
         S.ports = s;
         var now = Date.now();
@@ -2736,21 +2758,19 @@ function pollStatus() {
             });
             buildStrip();
         }
-        if (S.prev) {
-            var dt = (now - S.prevT) / 1000;
-            if (dt > 0.2) s.forEach(function(p, i) {
-                var q = S.prev[i];
-                if (q) S.rates[p.port - 1] = {
-                    tx: Number(BigInt(p.txG) - BigInt(q.txG)) / dt,
-                    rx: Number(BigInt(p.rxG) - BigInt(q.rxG)) / dt,
-                };
-            });
-        }
+        S.rates = s.map(function(p, i) {
+            return sampleRates(p, S.prev && S.prev[i], (now - S.prevT) / 1000);
+        });
         S.prev = s;
         S.prevT = now;
         updateStrip();
         var hk = tabHooks[curTab];
         if (hk && hk.status) hk.status();
+    }).catch(function(err) {
+        S.prev = null;
+        S.rates = [];
+        dashStale();
+        throw err;
     });
 }
 var statusPoller = new Poller(pollStatus, 2500);
@@ -2797,7 +2817,8 @@ function buildStrip() {
     st.innerHTML = "";
     for (var i = 0; i < S.n; i++)(function(i) {
         var p = S.ports[i] || {};
-        st.appendChild(h("div", {
+        st.appendChild(h("button", {
+            type: "button",
             class: "port" + (p.isSFP ? " sfp" : ""),
             id: "pp" + i,
             onclick: function() {
@@ -2831,6 +2852,7 @@ function updateStrip() {
             el = $("pp" + i),
             lb = $("ppl" + i);
         if (!el) return;
+        el.setAttribute("aria-label", t("c_port") + " " + portLabel(p) + ", " + p.link);
         el.classList.toggle("dis", !p.enabled);
         var up = p.enabled && p.link != "DOWN";
         el.classList.toggle("up", !!up);
@@ -2992,7 +3014,30 @@ function pollInfo() {
     });
 }
 
+function dashStale() {
+    $("lastSample").textContent = t("d_stale");
+    $("lastSample").classList.add("stale");
+    ["dLinks", "dRx", "dTx", "dErrors"].forEach(function(id) { $(id).textContent = "–" });
+    $("dErrors").classList.remove("hasErrors");
+    for (var row of $("traffic").tBodies[0].rows) {
+        row.cells[2].textContent = row.cells[3].textContent = "–";
+    }
+}
+
 function dashStatus() {
+    if (!S.prev || Date.now() - S.prevT > 15000) return dashStale();
+    var complete = S.rates.length === S.n && S.rates.every(Boolean);
+    function sum(k) { return S.rates.reduce(function(n, r) { return n + r[k] }, 0) }
+    var active = S.ports.filter(function(p) { return p.link && p.link !== "DOWN" });
+    $("dLinks").textContent = active.length + " / " + S.n;
+    $("dRx").textContent = complete ? fmtPps(sum("rx")) : "–";
+    $("dTx").textContent = complete ? fmtPps(sum("tx")) : "–";
+    $("dErrors").textContent = complete ? sum("errors") : "–";
+    $("dErrors").classList.toggle("hasErrors", complete && sum("errors") > 0);
+    $("lastSample").classList.remove("stale");
+    $("lastSample").textContent = t("d_updated", {time: new Date(S.prevT).toLocaleTimeString()});
+    clearTimeout(S.staleTimer);
+    S.staleTimer = setTimeout(dashStale, 15000 - (Date.now() - S.prevT));
     var tb = $("traffic").tBodies[0];
     if (tb.rows.length !== S.n) {
         tb.innerHTML = "";
@@ -3005,7 +3050,10 @@ function dashStatus() {
         var r = tb.rows[p.port - 1];
         if (!r) return;
         var rt = S.rates[p.port - 1];
-        r.cells[0].textContent = portLabel(p);
+        if (!r.cells[0].firstChild) r.cells[0].appendChild(h("button", {
+            type: "button", class: "portJump", onclick: function() { portDetail(p.port - 1) }
+        }));
+        r.cells[0].firstChild.textContent = portLabel(p);
         r.cells[1].innerHTML = linkBadge(p);
         r.cells[2].textContent = rt ? fmtPps(rt.tx) : "-";
         r.cells[3].textContent = rt ? fmtPps(rt.rx) : "-";
@@ -3015,6 +3063,7 @@ function dashStatus() {
 }
 tabHooks.dash = {
     enter: function() {
+        dashStatus();
         pollInfo().catch(function() {})
     },
     status: dashStatus,
