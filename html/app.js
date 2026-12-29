@@ -1,6 +1,10 @@
 "use strict";
 var LANG = {
     en: {
+        cw_incomplete: "The command log filled up. Earlier changes may be missing. Review the startup file and restore missing settings before saving.",
+        cw_reviewed: "I have checked the incomplete history and corrected the file.",
+        cw_changed: "Settings changed during review. Reopen Save to flash to include them.",
+        cw_uncleared: "File verified. The command log could not be cleared. Review unsaved changes.",
         nav_dash: "Dashboard",
         nav_ports: "Ports",
         nav_stp: "Spanning tree",
@@ -2388,6 +2392,8 @@ function api(path, opts) {
                     resolve({
                         ok: r.ok,
                         status: r.status,
+                        revision: r.headers.get("X-Log-Revision"),
+                        full: r.headers.get("X-Log-Full") === "1",
                         body: body
                     });
                 });
@@ -5248,7 +5254,21 @@ function mergeConf(base, texts) {
     return conf;
 }
 
+function readHistory() {
+    return api("/cmd_log", { cache: "no-store" }).then(function(r) {
+        if (!r.ok || !/^\d+$/.test(r.revision)) throw new Error(t("cw_changed"));
+        return r;
+    });
+}
+
 function writeConfig(txt, title, fromLog) {
+    var review = fromLog && fromLog.full ? h("input", {type: "checkbox"}) : null;
+    var alert = h("div");
+    if (review) {
+        alert.appendChild(h("p", {role: "alert", style: "color:var(--bad)", text: t("cw_incomplete")}));
+        alert.appendChild(h("label", null, [review, document.createTextNode(" " + t("cw_reviewed"))]));
+        review.addEventListener("change", refresh);
+    }
     var info = h("p", {
             class: "small mut"
         }),
@@ -5281,13 +5301,13 @@ function writeConfig(txt, title, fromLog) {
         info.textContent = t("cw_info", {
             n: bytes
         });
-        ok.disabled = bytes > 4095 || !!long;
+        ok.disabled = bytes > 4095 || !!long || !!(review && !review.checked);
         warn.style.color = ok.disabled ? "var(--bad)" : "var(--warn)";
         warn.textContent = bytes > 4095 ? t("cw_toolarge") : long ? t("cw_longline", long) : (unknown.length ? t("cw_unknown") + unknown.join(" | ") : "");
     }
     ed.addEventListener("input", refresh);
     refresh();
-    modal(title, h("div", null, [info, warn, ed]), [h("button", {
+    modal(title, h("div", null, [alert, info, warn, ed]), [h("button", {
         class: "ctl",
         text: t("c_cancel"),
         onclick: closeModal
@@ -5305,9 +5325,9 @@ function doWriteConfig(txt, fromLog) {
         type: "application/octet-stream"
     }), "config.txt");
     toast(t("cw_writing"));
-    api("/config", {
-        method: "POST",
-        body: form
+    (fromLog ? readHistory() : Promise.resolve()).then(function(now) {
+        if (fromLog && now.revision !== fromLog.revision) throw new Error(t("cw_changed"));
+        return api("/config", { method: "POST", body: form });
     }).then(function(r) {
         if (!r.ok) throw new Error(t("cw_failed", {
             n: r.status
@@ -5317,17 +5337,17 @@ function doWriteConfig(txt, fromLog) {
         back = back.replace(/\0[\s\S]*$/, "").replace(/\r\n/g, "\n").trim();
         if (back !== txt.trim()) throw new Error(t("cw_verify_fail"));
         if (!fromLog) return false;
-        return api("/cmd_log_clear").then(function() {
-            return true
-        }, function() {
-            return true
-        });
+        return api("/cmd_log_clear?rev=" + fromLog.revision, {cache: "no-store"})
+            .then(function(r) { return r.ok }, function() { return false });
     }).then(function(cleared) {
         if (cleared) setDirty(false);
         $("cfgedit").value = txt;
         cfgBytes();
         cfgParseKnown(txt);
-        toast(t("cw_saved"), "ok");
+        if (fromLog && !cleared) {
+            setDirty(true);
+            toast(t("cw_uncleared"), "err");
+        } else toast(t("cw_saved"), "ok");
     }).catch(function(e) {
         toast(e.message || String(e), "err")
     });
@@ -5336,13 +5356,13 @@ $("saveBtn").addEventListener("click", function() {
     toast(t("cw_collect"));
     Promise.all([
         getText("/config"),
-        getText("/cmd_log"),
+        readHistory(),
     ]).then(function(r) {
         var cur = r[0].replace(/\0[\s\S]*$/, "").split(/\r?\n/).map(function(l) {
             return l.trim().replace(/\s+/g, " ")
         }).filter(Boolean);
-        var merged = mergeConf(cur, [r[1].replace(/\0[\s\S]*$/, "")]);
-        writeConfig(merged.join("\n"), t("cw_save_title"), true);
+        var merged = mergeConf(cur, [r[1].body.replace(/\0[\s\S]*$/, "")]);
+        writeConfig(merged.join("\n"), t("cw_save_title"), r[1]);
     }).catch(function(e) {
         toast(e.message || String(e), "err")
     });
