@@ -495,7 +495,7 @@ void port_media_show(uint8_t port) __banked
 
 	if (port_to_sds_usage(port) != SDS_SFP) {
 		reg_read_m(RTL837X_REG_LINKS_STS);
-		if (sfr_data[(port / 8) + 1] >> (port % 8) & 1) {
+		if (RTL837X_LINK_BITMAP(sfr_data) & PORT_BIT(port)) {
 			print_string("Link role: ");
 			reg_read_m(RTL837X_MAC_MSTR_SLV_STS);
 			if (sfr_data[3 - (port >> 3)] & (1 << (port & 7)))
@@ -524,7 +524,7 @@ void port_media_show(uint8_t port) __banked
 uint16_t port_link_mask(void) __banked
 {
 	reg_read_m(RTL837X_REG_LINKS_STS);
-	return ((uint16_t)sfr_data[2] << 8) | sfr_data[1];
+	return RTL837X_LINK_BITMAP(sfr_data);
 }
 
 void port_stats_print(void) __banked
@@ -552,7 +552,7 @@ void port_stats_print(void) __banked
 
 		// Determine link state
 		reg_read_m(RTL837X_REG_LINKS_STS);
-		if(!((sfr_data[(i / 8) + 1] >> ( i % 8  ) & 1)))
+		if (!(RTL837X_LINK_BITMAP(sfr_data) & PORT_BIT(i)))
 		{
 			b = 99;
 		}
