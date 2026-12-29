@@ -1251,6 +1251,8 @@ void stp_timers(void) __banked
 					stp_reroot &= ~((uint16_t)1 << stp_i);
 					stp_backup &= ~((uint16_t)1 << stp_i);
 					stp_alt_agreed &= ~((uint16_t)1 << stp_i);
+					/* A queued agreement answers the peer on the lost link. */
+					stp_agree &= ~((uint16_t)1 << stp_i);
 					stp_heard &= ~((uint16_t)1 << stp_i);
 					stp_alt &= ~((uint16_t)1 << stp_i);
 					print_string("STP: link down, port blocking ");
