@@ -396,7 +396,7 @@ static void igmp_learn(void)
 		} else {
 			return;
 		}
-		if (!entry.pmask && idx) { // No more ports in that group and an actual entry?
+		if (!entry.pmask) { // The lookup hit above includes slot zero.
 			// Delete Entry
 			reg_read_m(RTL837x_TBL_DATA_0);
 			sfr_data[1] |= 0x04;	// Clear entry
