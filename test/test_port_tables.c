@@ -161,6 +161,14 @@ static void t_lag(void)
 	CHECK(port_lag_of(7) == 1 && port_lag_of(8) == 1, "both ports belong to group 2");
 	CHECK(port_lag_of(0) == PORT_LAG_NONE, "a port outside is in no group");
 	CHECK((hw_reg_get(RTL837X_TRK_HASH_CTRL_BASE + 4) & 0xff) == LAG_HASH_DEFAULT, "an unset hash gets the default");
+	CHECK(LAG_HASH_DEFAULT == 0x7e && LAG_HASH_RESET == 0x3f, "preset matches the default register fields");
+	port_lag_hash_set(1, LAG_HASH_RESET);
+	port_lag_members_set(1, 0);
+	port_lag_members_set(1, 0x0180);
+	CHECK(hw_reg_get(RTL837X_TRK_HASH_CTRL_BASE + 4) == 0x3f, "explicit reset pattern survives member churn");
+	hw_reg_set(RTL837X_TRK_HASH_CTRL_BASE + 8, LAG_HASH_RESET);
+	port_lag_members_set(2, 0x0060);
+	CHECK(hw_reg_get(RTL837X_TRK_HASH_CTRL_BASE + 8) == 0x7e, "another group still gets the default");
 	hw_reg_set(RTL837X_TRK_HASH_CTRL_BASE + 8, 0x06);
 	port_lag_members_set(2, 0x0060);
 	CHECK((hw_reg_get(RTL837X_TRK_HASH_CTRL_BASE + 8) & 0xff) == 0x06, "a hash already set is kept");
