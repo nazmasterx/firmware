@@ -857,7 +857,7 @@ void linkspeed_to_json(uint8_t i)
 	uint8_t b = 0;
 	// Determine link state
 	reg_read_m(RTL837X_REG_LINKS_STS);
-	if(!((sfr_data[(i / 8) + 1] >> (i % 8 ) & 1))) {
+	if (!(RTL837X_LINK_BITMAP(sfr_data) & PORT_BIT(i))) {
 		str_code_to_html("DOWN");
 	}
 	else
