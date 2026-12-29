@@ -71,6 +71,7 @@ volatile uint32_t ticks;
 uint32_t second_counter;
 uint8_t cmd_capture;
 uint8_t err_status;
+uint16_t cmd_history_revision;
 const uint8_t * const hex = (const uint8_t *)"0123456789abcdef";
 uint16_t crc_value;
 const uint8_t * const HTTP_RESPONSE_TXT = (const uint8_t *)"HTTP/1.1 200 OK\r\n\r\n";
