@@ -57,7 +57,7 @@ static uint16_t vlan_members(uint16_t vid)
 	case 1: case 2: case 7: case 20: return 0x3ff;
 	case 30: return 0x3ff & ~PORT_BIT(2);
 	case 40: return 0x3ff;
-	default: return 0;
+	default: return vid >= 100 && vid < 140 ? 0x3ff : 0;
 	}
 }
 int8_t vlan_get(uint16_t vid)
@@ -222,7 +222,7 @@ int main(int argc, char **argv)
 	build(8, all_hosts, 0x11, none);
 	CHECK(igmp_packet_handler() == 1, "query: handled");
 	check_forwarded(8, 1, "general query");
-	rp = PORT_BIT(8);
+	rp = 0; /* no query on VLAN 20 yet */
 
 	build(4, v3_reports, IGMP_V3_REPORT, grp);
 	tbl_writes = 0;
@@ -230,6 +230,7 @@ int main(int argc, char **argv)
 	CHECK(tbl_writes > 0, "v3 report: table updated");
 	check_forwarded(4, 20, "v3 report");
 
+	rp = PORT_BIT(8); /* VLAN 1 */
 	build(2, grp, IGMP_V2_REPORT, grp);
 	CHECK(igmp_packet_handler() == 1, "v2 report: handled");
 	check_forwarded(2, 1, "v2 report");
@@ -247,7 +248,7 @@ int main(int argc, char **argv)
 	CHECK(igmp_packet_handler() == 1, "8372 query: handled");
 	CHECK(((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
 	      == HTONS((PMASK_6 & ~PORT_BIT(4))), "8372: only its ports");
-	rp |= PORT_BIT(4);
+	/* The query on VLAN 20 does not change the mask for VLAN 1. */
 	machine_detected.isRTL8373 = 1;
 
 	build(15, grp, IGMP_V2_REPORT, grp);
@@ -301,9 +302,10 @@ int main(int argc, char **argv)
 	CHECK(tbl_writes > 0, "tagged v2 report: table updated");
 	check_forwarded_tagged(2, "tagged v2 report");
 
-	build_tagged(4, 0x0014, v3_reports, IGMP_V3_REPORT, grp);
+	build_tagged(3, 0x0014, v3_reports, IGMP_V3_REPORT, grp);
 	CHECK(igmp_packet_handler() == 1, "tagged v3 report: handled");
-	check_forwarded_tagged(4, "tagged v3 report");
+	rp = PORT_BIT(4);
+	check_forwarded_tagged(3, "tagged v3 report");
 
 	build_tagged(8, 0x0002, all_hosts, 0x11, none);
 	uip_buf[offsetof(struct wire_out, ip) + 9] = 17;
@@ -447,7 +449,7 @@ int main(int argc, char **argv)
 	build(2, grp, IGMP_V2_REPORT, grp);
 	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
 	      == HTONS(PORT_BIT(6)), "report: sent only towards the querier");
-	build(4, all_hosts, IGMP_V2_LEAVE, grp);
+	build(3, all_hosts, IGMP_V2_LEAVE, grp);
 	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
 	      == HTONS(PORT_BIT(6)), "leave: sent only towards the querier");
 	build(6, grp, IGMP_V2_REPORT, grp);
@@ -466,11 +468,11 @@ int main(int argc, char **argv)
 	link_up &= ~PORT_BIT(6);
 	build(2, grp, IGMP_V2_REPORT, grp);
 	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
-	      == HTONS(PORT_BIT(8)), "querier port without link: not used");
+	      == HTONS(PMASK_9 & ~(PORT_BIT(2) | PORT_BIT(6))), "lost VLAN 1 router: flood within VLAN 1");
 	link_up = 0x3ff;
 	build(2, grp, IGMP_V2_REPORT, grp);
 	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
-	      == HTONS(PORT_BIT(8)), "querier port without link: forgotten");
+	      == HTONS(PMASK_9 & ~PORT_BIT(2)), "VLAN 30 router must not suppress VLAN 1 flooding");
 	igmp_enable();
 	build(2, grp, IGMP_V2_REPORT, grp);
 	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
@@ -536,6 +538,47 @@ int main(int argc, char **argv)
 	      == HTONS(PORT_BIT(7)) && lm_act == LOOKUP_MISS_DROP_9, "querier behind a LAG: the other member keeps it");
 	link_up = 0x3ff;
 	lag_members[2] = 0;
+
+	/* Both trunks carry both VLANs, with a different querier on each. */
+	igmp_enable();
+	build_tagged(8, 0xa002, all_hosts, IGMP_QUERY, none);
+	igmp_packet_handler();
+	build_tagged(6, 1, all_hosts, IGMP_QUERY, none);
+	igmp_packet_handler();
+	build(2, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len &&
+	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(6)),
+	      "VLAN 1 report uses only its own querier");
+	build_tagged(2, 2, all_hosts, IGMP_V2_LEAVE, grp);
+	CHECK(igmp_packet_handler() && uip_len &&
+	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(8)),
+	      "VLAN 2 leave uses only its own querier regardless of PCP");
+	build_tagged(3, 2, all_hosts, IGMP_QUERY, none);
+	igmp_packet_handler();
+	build_tagged(2, 2, v3_reports, IGMP_V3_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len &&
+	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(8) | PORT_BIT(3)),
+	      "two queriers on one VLAN");
+	link_up &= ~PORT_BIT(8);
+	build(2, grp, IGMP_V2_REPORT, grp);
+	igmp_packet_handler();
+	link_up = 0x3ff;
+	build_tagged(2, 2, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len &&
+	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(3)),
+	      "a link loss observed on VLAN 1 also expires that link on VLAN 2");
+	for (int vid = 100; vid < 140; vid++) {
+		build_tagged(7, vid, all_hosts, IGMP_QUERY, none);
+		igmp_packet_handler();
+	}
+	build_tagged(2, 2, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len &&
+	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PMASK_9 & ~PORT_BIT(2)),
+	      "an evicted VID falls back to in-VLAN flooding");
+	build_tagged(2, 139, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len &&
+	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(7)),
+	      "the latest VID retains its router after cache wrap");
 
 	if (fails) {
 		printf("test_igmp: %d FAILED\n", fails);
