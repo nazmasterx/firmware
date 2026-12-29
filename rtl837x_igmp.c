@@ -127,12 +127,64 @@ static void igmp_filter(void)
 }
 
 
+/* The lookup-miss policy is global, but the port to which a report is
+ * sent depends on the VLAN on which the query was heard. Use a bounded
+ * cache in XRAM. A miss floods only to eligible members of that VID. */
+#define ROUTER_VLANS 16
+static __xdata struct {
+	uint16_t vid;
+	uint16_t ports;
+} routers[ROUTER_VLANS];
+static __xdata uint8_t replace_router;
+
+static void forget_routers(void)
+{
+	for (uint8_t i = 0; i < ROUTER_VLANS; i++)
+		routers[i].ports = 0;
+	replace_router = 0;
+	igmp_rports = 0;
+}
+
+static uint16_t router_ports(uint16_t link, __xdata uint16_t learned)
+{
+	__xdata uint8_t slot = ROUTER_VLANS, empty = ROUTER_VLANS;
+	__xdata uint16_t all = 0, current = 0;
+	for (uint8_t i = 0; i < ROUTER_VLANS; i++) {
+		routers[i].ports &= link;
+		if (!routers[i].ports) {
+			empty = i;
+		} else if (routers[i].vid == igmp_vid) {
+			slot = i;
+			routers[i].ports &= igmp_vmask;
+			current = routers[i].ports;
+		}
+	}
+	if (learned) {
+		if (slot == ROUTER_VLANS)
+			slot = empty;
+		if (slot == ROUTER_VLANS) {
+			slot = replace_router;
+			replace_router = (replace_router + 1) % ROUTER_VLANS;
+		}
+		routers[slot].vid = igmp_vid;
+		current |= learned;
+		routers[slot].ports = current;
+	}
+	for (uint8_t i = 0; i < ROUTER_VLANS; i++)
+		all |= routers[i].ports;
+	if (all != igmp_rports) {
+		igmp_rports = all;
+		igmp_filter();
+	}
+	return current;
+}
+
 void igmp_setup(void) __banked
 {
 	uint8_t i;
 	print_string("igmp_setup called\n");
 	igmpEnabled = 0;
-	igmp_rports = 0;
+	forget_routers();
 	// For now, forward all unkown IP-MC pkts (2 bits per port. 00: flood via floodmask, 01: drop, 10: trap, 11: to rport)
 	REG_SET(RTL837X_IPV4_PORT_MC_LM_ACT, LOOKUP_MISS_FLOOD);
 	REG_SET(RTL837X_IPV6_PORT_MC_LM_ACT, LOOKUP_MISS_FLOOD);
@@ -183,7 +235,7 @@ void igmp_enable(void) __banked
 {
 	print_string("igmp_enable called\n");
 	igmpEnabled = 1;
-	igmp_rports = 0;
+	forget_routers();
 	// Configure trapping of unhandled IGMP protocol packets to CPU
 	REG_SET(RTL837X_IGMP_TRAP_CFG, IGMP_CPU_PORT | IGMP_TRAP_PRIORITY);
 
@@ -466,18 +518,16 @@ static void igmp_forward(void)
 		return;
 	}
 	lag = port_lag_of(port);
-	pmask &= igmp_vmask & port_isolation_get(port) & ~(lag == PORT_LAG_NONE ? PORT_BIT(port) : port_lag_members_get(lag));
+	m = lag == PORT_LAG_NONE ? PORT_BIT(port) : port_lag_members_get(lag);
+	pmask &= igmp_vmask & port_isolation_get(port) & ~m;
 	link = port_link_mask();
 	for (i = 0; stp_enabled && i <= MACHINE_MAX_PORT; i++)
 		if (stp_port_state(i) != IGMP_STP_FORWARDING)
 			link &= ~PORT_BIT(i);
 	pmask &= link;
-	if (igmp_rports & ~link) {
-		igmp_rports &= link;
-		igmp_filter();
-	}
-	if (igmp_report && (igmp_rports & igmp_vmask))
-		pmask &= igmp_rports;
+	m = router_ports(link, igmp_query ? (m & link & igmp_vmask) : 0);
+	if (igmp_report && m)
+		pmask &= m;
 	for (lag = 0; lag < 4; lag++) {
 		m = port_lag_members_get(lag);
 		i = m & pmask;
@@ -513,8 +563,7 @@ static void igmp_forward(void)
 uint8_t igmp_packet_handler(void) __banked
 {
 	__xdata uint8_t port = ((uint8_t)HTONS(IGMP_I->rtl_tag.pmask)) & 0x0f;
-	__xdata uint16_t vid, m;
-	__xdata uint8_t lag;
+	__xdata uint16_t vid;
 
 	igmp_vofs = TRAP_RX_BODY() - TRAP_RX_HDR_SIZE;
 	if (IGMP_V->ipv4_tag != HTONS(UIP_ETHTYPE_IP) || IGMP_V->protocol != IGMP_PROTO)
@@ -542,14 +591,6 @@ uint8_t igmp_packet_handler(void) __banked
 	    || !((igmp_vmask = ((uint16_t)(sfr_data[2] & 0x03) << 8) | sfr_data[3]) & PORT_BIT(port))) {
 		uip_len = 0;
 		return 1;
-	}
-	if (igmp_query) {
-		lag = port_lag_of(port);
-		m = (lag == PORT_LAG_NONE ? PORT_BIT(port) : port_lag_members_get(lag)) & port_link_mask();
-		if (m & ~igmp_rports) {
-			igmp_rports |= m;
-			igmp_filter();
-		}
 	}
 	igmp_snoop();
 	igmp_forward();
