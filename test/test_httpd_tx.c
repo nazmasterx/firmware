@@ -1158,6 +1158,20 @@ static void scenario_reset_after_ack(void)
 		"Cookie: session=0123456789ab\r\n"
 		"\r\n";
 
+	/* Losing the in-RAM checkpoint on reboot also loses changes made
+	 * before the trial. A rejected reset must leave no pending intent. */
+	session_start(MSS_FULL);
+	strcpy(session_id, "0123456789ab");
+	reset_calls = 0;
+	trial_id = 19;
+	client_send(TCP_ACK | TCP_PSH, get, (int)strlen(get));
+	CHECK(stream_contains("HTTP/1.1 409 Conflict\r\n") && !uip_conn->appstate.fw_reset_pending,
+	      "reset: a pending trial blocks reboot before scheduling it");
+	client_ack(MSS_FULL);
+	CHECK(reset_calls == 0 && trial_id == 19,
+	      "reset: ACK after a refused reboot leaves the trial intact");
+	trial_id = 0;
+
 	session_start(MSS_FULL);
 	strcpy(session_id, "0123456789ab");
 	reset_calls = 0;

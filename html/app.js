@@ -364,6 +364,8 @@ var LANG = {
         sy_pw_q: "Change admin password?",
         sy_pw_d: "Takes effect immediately for new logins. Save to flash to persist.",
         sy_reboot_q: "Reboot the switch?",
+        sy_reboot_pending: "Finish the pending change before restarting.",
+        sy_reboot_unknown: "Restart unconfirmed. Check the switch before trying again.",
         sy_reboot_d: "There are UNSAVED changes and they will be lost. Save to flash first if you want to keep them.",
         sy_rebooting: "Rebooting, reconnect in about 20 s",
         sy_bytes: "bytes",
@@ -5179,9 +5181,22 @@ function sysConsole() {
     $("sy-cmd").value = "";
 }
 $("sy-reboot").addEventListener("click", function() {
+    var button = this;
+    if (S.info.trial) return toast(t("sy_reboot_pending"), "err");
     confirmModal(t("sy_reboot_q"), S.dirty ? t("sy_reboot_d") : "", function() {
-        api("/reset").catch(function() {});
-        toast(t("sy_rebooting"), "ok");
+        if (S.info.trial) return toast(t("sy_reboot_pending"), "err");
+        if (button.disabled) return;
+        button.disabled = true;
+        api("/reset", {cache: "no-store"}).then(function(r) {
+            button.disabled = false;
+            if (r.ok && r.status === 200 && (!r.body || r.body === "OK\n"))
+                toast(t("sy_rebooting"), "ok");
+            else
+                toast(t(r.status === 409 ? "sy_reboot_pending" : "sy_reboot_unknown"), "err");
+        }, function() {
+            button.disabled = false;
+            toast(t("sy_reboot_unknown"), "err");
+        });
     });
 });
 

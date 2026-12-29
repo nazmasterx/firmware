@@ -1021,6 +1021,11 @@ newdata:
 				send_unauthorized();
 				goto do_send;
 			}
+			/* A trial lives in RAM, including any earlier unsaved changes. */
+			if (trial_id && is_word(q, "/reset")) {
+				slen = strtox(outbuf, "HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n");
+				goto do_send;
+			}
 			if (trial_id && is_word(q, "/cmd_log_clear")) {
 				send_bad_request();
 				goto do_send;
