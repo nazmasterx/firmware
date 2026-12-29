@@ -30,6 +30,7 @@ const char *argp_program_bug_address = "<git@logicog.de>";
 static char doc[] = "Create an image with multiple banks for RTL837X-based switches";
 static char args_doc[] = "INPUT_IMAGE";
 static struct argp_option options[] = {
+    { "limit", 'l', "ADDR", 0, "First address reserved for data after the packed code"},
     { "input", 'i', "FILE", 0, "Input file"},
     { 0 }
 };
@@ -37,6 +38,7 @@ static struct argp_option options[] = {
 
 struct arguments {
         char *input_file;
+        size_t limit;
 };
 
 
@@ -44,6 +46,14 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 {
 	struct arguments *arguments = state->input;
 	switch (key) {
+	case 'l': {
+		char *end;
+		unsigned long limit = strtoul(arg, &end, 0);
+		if (end == arg || *end || limit < BANK0_SIZE || limit > BUFFER_SIZE)
+			argp_error(state, "Invalid packed code limit: %s", arg);
+		arguments->limit = limit;
+		break;
+	}
 	case 'i':
 		arguments->input_file = arg;
 		break;
@@ -69,6 +79,7 @@ int main(int argc, char **argv)
 	int arg_index;
 
 	arguments.input_file = NULL;
+	arguments.limit = BUFFER_SIZE;
 
 	argp_parse(&argp, argc, argv, 0, &arg_index, &arguments);
 
@@ -85,6 +96,10 @@ int main(int argc, char **argv)
 	filesize = ftell(inptr);
 	rewind(inptr);
 	printf("Input file size: %ld\n", filesize);
+	if (filesize < BANK0_SIZE) {
+		printf("Incomplete bank 0.\n");
+		return 5;
+	}
 	if (filesize > BUFFER_SIZE) {
 		printf("File too large.\n");
 		return 5;
@@ -143,7 +158,15 @@ int main(int argc, char **argv)
 	fseek(inptr, BANK_STRIDE, SEEK_CUR);
 
 	for (int bank = 1; bank <= nbanks; bank++) {
-		bytes_read = fread(buffer + (bank - 1) * BANK_SIZE + BANK0_SIZE, 1, BANK_SIZE, inptr);
+		// Compare packed code, excluding linker gaps and output padding.
+		size_t start = BANK0_SIZE + (bank - 1) * BANK_SIZE;
+		bytes_read = fread(buffer + start, 1, BANK_SIZE, inptr);
+		if (start + bytes_read > arguments.limit) {
+			fprintf(stderr, "Bank %d ends at 0x%zx, past packed code limit 0x%zx\n",
+				bank, start + bytes_read, arguments.limit);
+			fclose(inptr);
+			return 5;
+		}
 		printf("Bank %d: bytes read: %ld\n", bank, bytes_read);
 		if (bank != nbanks)
 			fseek(inptr, BANK0_SIZE, SEEK_CUR);
