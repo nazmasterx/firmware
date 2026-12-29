@@ -258,6 +258,12 @@ button.danger{background:var(--bad);color:#fff;border-color:transparent}
   </header>
 
   <main>
+    <div id="trialBar" role="alert" class="card" hidden style="border-color:var(--warn);margin-bottom:12px">
+      <p data-i18n="trial_wait"></p>
+      <p data-i18n="trial_note" class="small"></p>
+      <button type="button" class="ctl pri" id="trialKeep" data-i18n="c_confirm"></button>
+      <button type="button" class="ctl" id="trialUndo" data-i18n="trial_revert"></button>
+    </div>
     <section class="tab act" id="tab-dash">
       <div class="grid2">
         <div class="card"><h2 data-i18n="d_system">System</h2><table class="t" id="sysinfo"></table></div>
