@@ -12,6 +12,8 @@
 #include "html_data.h"
 #include <stdint.h>
 #include "phy.h"
+#include "rtl837x_phy.h"
+#include "sfp.h"
 #include "version.h"
 #include "machine.h"
 #include "rtl837x_stp.h"
@@ -42,18 +44,12 @@ extern __xdata uip_ipaddr_t uip_hostaddr, uip_draddr, uip_netmask;
 extern __xdata uint32_t second_counter;
 
 extern __xdata uint8_t sfr_data[4];
-extern __xdata uint8_t sfp_pins_last;
 extern __xdata uint8_t vlan_names[VLAN_NAMES_SIZE];
 
 extern __xdata uint8_t cmd_history[CMD_HISTORY_SIZE];
 extern __xdata uint16_t cmd_history_ptr;
 
 extern __xdata struct flash_region_t flash_region;
-
-extern __xdata char sfp_module_vendor[2][17];
-extern __xdata char sfp_module_model[2][17];
-extern __xdata char sfp_module_serial[2][17];
-extern __xdata uint8_t sfp_options[2];
 
 extern __xdata uint16_t lldp_logical_port_status;
 extern __xdata bool lldp_enabled;
@@ -911,8 +907,11 @@ void send_ports(void)
 		char_to_html('"');
 
 		if (port_to_sds_usage(i) == SDS_SFP) {
-			uint8_t sfp = port_to_sds(i); 
-			str_code_to_html("," JSONQUOTE("isSFP") ":true," JSONQUOTE("enabled") ":");
+			uint8_t sfp = port_to_sds(i);
+			// A selected rate and module presence are separate states.
+			str_code_to_html("," JSONQUOTE("isSFP") ":true," JSONQUOTE("sfpMode") ":");
+			itoa_html(sfp_speed[sfp]);
+			str_code_to_html("," JSONQUOTE("enabled") ":");
 			if (!(sfp_pins_last & (0x1 << (sfp << 2)))) {
 				bool_to_json(1);
 				str_code_to_html("," JSONQUOTE("sfp_options") ":\"0x");
@@ -960,7 +959,7 @@ void send_ports(void)
 				bool_to_json(0);
 			}
 		} else if (port_to_sds_usage(i) == SDS_FIXED_LINK) {
-			str_code_to_html("," JSONQUOTE("isSFP") ":false," JSONQUOTE("enabled") ": true," JSONQUOTE("adv") ":[");
+			str_code_to_html("," JSONQUOTE("isSFP") ":false," JSONQUOTE("fixed") ":true," JSONQUOTE("enabled") ":true," JSONQUOTE("adv") ":[");
 			uint8_t sds = port_to_sds(i);
 			switch (machine.sds_settings[sds].sds_settings_t.fl.mode) {
 				case SDS_10G_QXGMII:
@@ -983,13 +982,23 @@ void send_ports(void)
 			}
 			char_to_html(']');
 		} else {
+			int8_t lane = port_to_sds(i);
+			bool ten_g = lane >= 0 && machine.sds_settings[lane].usage == SDS_EPHY
+				&& get_phy_max_speed(machine.sds_settings[lane].sds_settings_t.ephy.type) == PHY_SPEED_10G;
+			if (ten_g)
+				str_code_to_html("," JSONQUOTE("copper10G") ":true");
 			str_code_to_html("," JSONQUOTE("isSFP") ":false," JSONQUOTE("enabled") ":");
 			phy_read(i, PHY_MMD31, 0xa610);
-			bool_to_json(SFR_DATA_8 == 0x20);
+			// Read the same power-down bit which phy_set_speed changes.
+			bool_to_json(!(SFR_DATA_U16 & 0x0800));
 			str_code_to_html("," JSONQUOTE("adv") ":[");
 
 			phy_read(i, PHY_MMD_AN, PHY_ANEG_MGBASE_CTRL);
 			uint16_t w = SFR_DATA_U16;
+			if (ten_g && (w & 0x1000))
+				json_add_array_string_item(JSONQUOTE("10G"));
+			if (ten_g && (w & 0x0100))
+				json_add_array_string_item(JSONQUOTE("5G"));
 			if(!!(w & 0x80))
 				json_add_array_string_item(JSONQUOTE("2.5G"));
 
