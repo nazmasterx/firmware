@@ -2661,6 +2661,37 @@ static void scen_cli_typo_keeps_setting(void)
 	check(stp_pflags[3] & STP_PF_ADMEDGE, "the edge setting survives a mistyped value");
 }
 
+static void scen_agreement_link_loss(void)
+{
+	struct sim_bpdu prop = root_on(8);
+
+	printf("73. a pending RSTP agreement belongs to the old link\n");
+	reset_all();
+	links_set(1 << 8);
+	/* Align to a link poll, then receive a proposal just before the
+	 * next poll. Carrier disappears before the queued reply goes out. */
+	for (unsigned i = 0; i < STP_HZ && !(stp_link_prev & (1 << 8)); i++)
+		tick(1);
+	tick(STP_HZ - 1);
+	prop.flags = 0x3e;
+	bpdu_in(&prop);
+	check(stp_root_port == 8, "the proposal selects the original uplink");
+	tx_frames[8] = 0;
+	links_set(0);
+	tick(1);
+	check(stp_root_port == 0xff && !tx_frames[8], "carrier loss precedes the reply");
+	links_set(1 << 8);
+	secs(1);
+	check(tx_frames[8] == 1 && (last_tx[8].flags & BPDU_FLAG_PROPOSAL),
+	      "the new link starts its own handshake");
+	check(!(last_tx[8].flags & BPDU_FLAG_AGREEMENT),
+	      "the new neighbour does not receive the old agreement");
+	bpdu_in(&prop);
+	tick(1);
+	check((last_tx[8].flags & BPDU_FLAG_AGREEMENT) && stp_root_port == 8,
+	      "a fresh proposal still gets an agreement");
+}
+
 int main(int argc, char **argv)
 {
 	verbose = argc > 1 && argv[1][0] == '-' ? (argv[1][1] == 'd' ? 2 : 1) : 0;
@@ -2736,6 +2767,7 @@ int main(int argc, char **argv)
 	scen_mikrotik_wire_capture();
 	scen_port_id_panel();
 	scen_cli_typo_keeps_setting();
+	scen_agreement_link_loss();
 	if (failures) {
 		printf("\n%d check(s) failed\n", failures);
 		return 1;
