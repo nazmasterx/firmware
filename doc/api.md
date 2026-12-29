@@ -480,3 +480,14 @@ Array of port settings
 |----------|------------
 | `id` | The VLAN id
 | `name` | The VLAN name
+
+## Saving a command log snapshot
+
+GET `/cmd_log` retains its text body and returns a short-lived decimal
+`X-Log-Revision` and `X-Log-Full`. A full ring (1) can omit earlier commands.
+Review the partial file before writing. Check the revision again before
+upload and use `/cmd_log_clear?rev=N` only after verifying the stored file.
+A stale revision returns 409 and keeps the log. Omitting the query still
+clears unconditionally for older clients. Revisions wrap after 65000 changes
+and are local to one boot. This protects log clearing, not concurrent edits
+to the startup file itself.
