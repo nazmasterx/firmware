@@ -17,6 +17,7 @@
 #include <test/hw_mock.h>
 
 extern struct machine_runtime machine_detected;
+extern bool hw_ignore_flush_mode, hw_stall_flush;
 
 /* VLAN entry as vlan_create() lays it out: bit 25 valid, bits 0-9 members,
  * bits 10-19 the untag set, which is every port not in the tagged set (the
@@ -152,6 +153,37 @@ static void t_flush(void)
 	CHECK(hw_l2_find(c, 1) == 0 && hw_l2_find(b, 1) != 0, "forget-all drops every learned entry and keeps the static one");
 }
 
+static void t_flush_faults(void)
+{
+	const uint8_t mac[6] = { 0x02, 1, 2, 3, 4, 5 };
+	hw_reset();
+	hw_l2_put(1, mac, 1, 4, true);
+	hw_reg_set(RTL837x_L2_TBL_FLUSH_CNF, 4);
+	hw_ignore_flush_mode = true;
+	port_l2_forget_port(4);
+	CHECK(hw_writes == 1 && hw_l2_find(mac, 1),
+	      "a stale include-static bit prevents a per-port launch");
+	CHECK(port_l2_forget() && hw_writes == 2 && hw_l2_find(mac, 1),
+	      "forget-all also protects static entries if mode did not stick");
+	hw_reg_set(RTL837x_L2_TBL_FLUSH_CNF, 1);
+	CHECK(port_l2_forget() && hw_writes == 3, "refuse stale VLAN filtering");
+
+	hw_reset();
+	hw_reg_set(RTL837x_L2_TBL_FLUSH_CTRL, L2_TBL_FLUSH_EXEC);
+	CHECK(port_l2_forget() && hw_reads == 4096 && !hw_writes,
+	      "do not overwrite an in-flight flush");
+	port_l2_forget_port(4);
+	CHECK(hw_reads == 8192 && !hw_writes, "port flush is bounded too");
+	hw_reset();
+	hw_stall_flush = true;
+	CHECK(port_l2_forget() && hw_reads == 4098 && hw_writes == 2,
+	      "timeout after launch issues one command");
+	hw_stall_flush = false;
+	hw_reg_set(RTL837x_L2_TBL_FLUSH_CTRL, 0xfe0000);
+	CHECK(!port_l2_forget() && hw_writes == 4,
+	      "a fresh call recovers and ignores status bits other than EXEC");
+}
+
 static void t_lag(void)
 {
 	printf("[test] trunk membership and its hash seed\n");
@@ -183,6 +215,7 @@ int main(void)
 	t_l2mc();
 	t_static_mgmt();
 	t_flush();
+	t_flush_faults();
 	t_lag();
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed ? 1 : 0;

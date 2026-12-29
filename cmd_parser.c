@@ -2045,10 +2045,12 @@ void cmd_parser(void) __banked
 			}
 			write_char('\n');
 		} else if (cmd_compare(0, "l2")) {
-			if (cmd_compare(1, "forget"))
-				port_l2_forget();
-			else
+			if (cmd_compare(1, "forget")) {
+				if (port_l2_forget())
+					cmd_error("L2 flush could not be confirmed\n");
+			} else {
 				port_l2_learned();
+			}
 		} else if (cmd_compare(0, "igmp")) {
 			if (cmd_compare(1, "on"))
 				igmp_enable();

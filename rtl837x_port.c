@@ -341,41 +341,42 @@ void vlan_setup(void) __banked
 }
 
 
-/*
- * Forget the dynamic L2 entries learned on one port.
- */
-void port_l2_forget_port(uint8_t port) __banked
+/* Bit 16 alone indicates an operation is in progress. Check it before
+ * changing the mode too, as a previous request may still be running. */
+static bool flush_ready(void)
 {
-	REG_SET(RTL837x_L2_TBL_FLUSH_CNF, 0x0);	/* port-based, dynamic entries */
-	REG_SET(RTL837x_L2_TBL_FLUSH_CTRL, L2_TBL_FLUSH_EXEC | (((uint16_t)1) << port));
-
+	uint16_t left = 4096;
 	do {
 		reg_read(RTL837x_L2_TBL_FLUSH_CTRL);
-	} while (SFR_DATA_16);
+		if (!(SFR_DATA_16 & 1))
+			return true;
+	} while (--left);
+	return false;
 }
 
+/* Never launch a flush with stale VLAN/FID selection (bits 1:0)
+ * or the include-static bit (2) left over from a previous operation. */
+static bool flush_dynamic(uint16_t mask)
+{
+	if (!flush_ready())
+		return false;
+	REG_SET(RTL837x_L2_TBL_FLUSH_CNF, 0);
+	reg_read(RTL837x_L2_TBL_FLUSH_CNF);
+	if (SFR_DATA_0 & 7)
+		return false;
+	REG_SET(RTL837x_L2_TBL_FLUSH_CTRL, L2_TBL_FLUSH_EXEC | mask);
+	return flush_ready();
+}
 
-/*
- * Forget all dynamic L2 learned entries
- */
+void port_l2_forget_port(uint8_t port) __banked
+{
+	if (port < CPU_LOGICAL_PORT)
+		flush_dynamic(PORT_BIT(port));
+}
+
 uint8_t port_l2_forget(void) __banked
 {
-	// Configure the entries to be flushed:
-	// port-based (bits 0-1 are 0 and dynamic entries, bit 2 specifies dynamic entries
-	REG_SET(RTL837x_L2_TBL_FLUSH_CNF, 0x0);
-
-	// Flush L2 table for all ports by setting the ports and the flush-exec bit (bit 16)
-	uint16_t mask = PMASK_6;
-	if (machine_detected.isRTL8373)
-		mask = PMASK_9;
-	REG_SET(RTL837x_L2_TBL_FLUSH_CTRL, L2_TBL_FLUSH_EXEC | mask);
-
-	// Wait for flush completed
-	do {
-		reg_read_m(RTL837x_L2_TBL_FLUSH_CTRL);
-	} while (sfr_data[1]);
-
-	return 0;
+	return flush_dynamic(machine_detected.isRTL8373 ? PMASK_9 : PMASK_6) ? 0 : 1;
 }
 
 
