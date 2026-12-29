@@ -135,6 +135,8 @@ void tcpip_output(void)
 
 /* ---------- simulated partner ---------- */
 
+static uint16_t peer_key = 0x0011, peer_priority = 0x8000;
+
 /* Deliver a LACPDU into the switch on `port`, from partner system `sys`.
  * pstate = partner's Actor_State flags. If `echo`, the partner echoes the
  * switch's last-seen actor block back (fresh view) - required for quiescence. */
@@ -154,9 +156,9 @@ static void partner_frame_full(uint8_t port, const uint8_t sys[MAC_ADDR_LEN], ui
 	in.version = 0x01;
 
 	in.tlv_actor = 0x01; in.actor_len = 0x14;
-	in.actor.sys_prio = HTONS(0x8000);
+	in.actor.sys_prio = HTONS(peer_priority);
 	memcpy(in.actor.sys, sys, MAC_ADDR_LEN);
-	in.actor.key = HTONS(0x0011);
+	in.actor.key = HTONS(peer_key);
 	in.actor.port_prio = HTONS(0x00ff);
 	in.actor.port = HTONS((uint16_t)port + 101);
 	in.actor.state = pstate;
@@ -557,6 +559,43 @@ int main(int argc, char **argv)
 	CHECK(in_before && lacp_rx_state[5] == LACP_RX_EXPIRED && hw_members_lag[1] == 0x0010,
 	      "T29 link bounced between polls: the port is treated as freshly up and leaves the trunk");
 	lacp_lag_set(1, 0);
+	lacp_lag_set(1, 0);
+
+	/* Same partner chassis, two independent operational keys. Changing
+	 * only the top byte also checks the entire 16-bit wire value. */
+	const uint8_t ready = P_ACT|P_AGG|P_TO|P_SYNC;
+	lacp_lag_set(1, 0x0030);
+	partner_frame(4, SYS_A, ready, 1);
+	peer_key = 0x0211;
+	partner_frame_trap(5, SYS_A, ready, 1);
+	CHECK(hw_members_lag[1] == 0x0010 && !(lacp_actor_state[5] & P_SYNC),
+	      "T30 same peer, different key cannot join an active group");
+	peer_key = 0x0011;
+	partner_frame(5, SYS_A, ready, 1);
+	CHECK(hw_members_lag[1] == 0x0030, "T31 matching key rejoins");
+	peer_priority = 0x8001;
+	partner_frame(4, SYS_A, ready, 1);
+	CHECK(hw_members_lag[1] == 0x0020 && !(lacp_actor_state[4] & P_SYNC),
+	      "T32 partner system priority is part of its identity");
+	peer_priority = 0x8000;
+	partner_frame(4, SYS_A, ready, 1);
+	peer_key = 0x0211;
+	partner_frame(5, SYS_A, ready, 1);
+	step(8);
+	CHECK(lacp_agg_valid[1] && hw_members_lag[1] == 0x0010,
+	      "T33 key change removes only the changed member");
+	partner_frame(4, SYS_A, ready, 1);
+	step(8);
+	CHECK(!lacp_agg_valid[1] && hw_members_lag[1] == 0,
+	      "T34 release old key after the last matching peer moves");
+	partner_frame_trap(5, SYS_A, ready, 1);
+	partner_frame(4, SYS_A, ready, 1);
+	CHECK(hw_members_lag[1] == 0x0030, "T35 same chassis migrates the entire group to a new key");
+	lacp_lag_set(1, 0);
+	lacp_lag_set(1, 0x0030);
+	partner_frame(4, SYS_B, P_ACT|P_TO|P_SYNC, 1);
+	partner_frame(5, SYS_A, ready, 1);
+	CHECK(hw_members_lag[1] == 0x0020, "T36 individual-only peer cannot reserve an empty group");
 	lacp_lag_set(1, 0);
 
 	printf("\n%s (%d failure%s)\n", failures ? "SANDBOX: FAILURES" : "SANDBOX: ALL PASS",

@@ -30,9 +30,16 @@ and a difference would make the behaviour depend on that choice:
   port isolation
 * may differ: EEE, LED configuration, counters, cable diagnostics
 
-None of this is enforced yet — `port_lag_members_set()` writes a member mask and
-a hash setting and validates nothing. See #377 for the discussion of whether a
-mismatch should be rejected or applied to the whole group.
+The first aggregatable peer selects the remote system ID (priority and MAC)
+and operational key for this group. Only current links advertising that same
+combination can synchronise. The peer key can differ from the local group
+number. If the peer changes a link's key, that link leaves the hardware member
+mask. Once all matching peers leave, the timer releases the old identity and
+the next eligible advertisement can select a new one. A candidate excluded
+from the group is not necessarily blocked as an individual switch port.
+
+Checking a remote identity does not validate the local settings above.
+See #377 for the discussion of how to handle incompatible local members.
 
 ## Protocol timing
 
@@ -150,9 +157,7 @@ slave rejoins after it comes back.
 * No Churn Detection machines and no Marker protocol.
 * Coupled Mux: collecting and distributing are enabled together.
 * One aggregator per group.
-* Selection compares the partner's system only, not its key: two aggregates
-  that one partner system offers on the same group land in one trunk here.
-* Member compatibility is not validated; see #377.
+* Speed, duplex and VLAN consistency are not enforced continuously by LACP.
 
 ## Hash presets
 
