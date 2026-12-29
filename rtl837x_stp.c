@@ -1128,7 +1128,7 @@ void stp_lag_map(void) __banked
 static void stp_links_read(void) __reentrant
 {
 	reg_read_m(RTL837X_REG_LINKS_STS);
-	stp_link_phys = (uint16_t)sfr_data[1] | ((uint16_t)sfr_data[2] << 8);
+	stp_link_phys = RTL837X_LINK_BITMAP(sfr_data);
 	stp_link_now = 0;
 	for (stp_k = 0; stp_k < STP_ENTITIES; stp_k++) {
 		if (!stp_ent_active(stp_k) || stp_first(stp_members(stp_k) & stp_link_phys) == 0xff)
