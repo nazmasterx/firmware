@@ -29,12 +29,34 @@ void print_sfr_data(void) { }
 static int tbl_writes;
 static uint8_t cap_b[4], cap_c[4];
 static uint32_t lm_act;
-void reg_read_m(uint16_t reg) { (void)reg; memset(sfr_data, 0, sizeof(sfr_data)); }
-void reg_write_m(uint16_t reg) { (void)reg; }
+/* The lookup hit flag is separate from the twelve-bit slot number. */
+static uint16_t lookup_result, listeners;
+static uint8_t clear_pending;
+static int cleared_slot;
+void reg_read_m(uint16_t reg)
+{
+	memset(sfr_data, 0, sizeof(sfr_data));
+	if (reg == RTL837x_TBL_DATA_0) {
+		sfr_data[2] = lookup_result >> 8;
+		sfr_data[3] = lookup_result;
+	} else if (reg == RTL837x_L2_DATA_OUT_B) {
+		sfr_data[0] = (listeners & 3) << 6;
+	} else if (reg == RTL837x_L2_DATA_OUT_C) {
+		sfr_data[3] = listeners >> 2;
+	}
+}
+void reg_write_m(uint16_t reg)
+{
+	if (reg == RTL837x_TBL_DATA_0)
+		clear_pending = sfr_data[1] & 0x04;
+}
 void reg_write(uint16_t reg)
 {
-	if (reg == RTL837X_TBL_CTRL)
+	if (reg == RTL837X_TBL_CTRL) {
 		tbl_writes++;
+		if (clear_pending && SFR_DATA_8 == TBL_L2_UNICAST && SFR_DATA_0 == (TBL_WRITE | TBL_EXECUTE))
+			cleared_slot = ((uint16_t)SFR_DATA_24 << 8) | SFR_DATA_16;
+	}
 	if (reg == RTL837X_IPV4_PORT_MC_LM_ACT)
 		lm_act = ((uint32_t)SFR_DATA_24 << 24) | ((uint32_t)SFR_DATA_16 << 16) | ((uint32_t)SFR_DATA_8 << 8) | SFR_DATA_0;
 	if (reg == RTL837x_TBL_DATA_IN_B) {
@@ -330,6 +352,27 @@ int main(int argc, char **argv)
 	CHECK(DIP_OK(grp) && PM() == PORT_BIT(2), "tagged v2: group and port in table");
 	CLR(); build_tagged(4, 0x14, v3_reports, IGMP_V3_REPORT, grp); igmp_packet_handler();
 	CHECK(DIP_OK(grp) && PM() == PORT_BIT(4), "tagged v3: group and port in table");
+
+	/* A miss and a hit at slot zero both report zero address bits. */
+	cleared_slot = -1;
+	tbl_writes = 0;
+	build(2, all_hosts, IGMP_V2_LEAVE, grp);
+	igmp_packet_handler();
+	CHECK(tbl_writes == 1 && cleared_slot == -1, "leave on miss: no table write");
+	lookup_result = 0x1000;
+	listeners = PORT_BIT(1) | PORT_BIT(2);
+	build(2, all_hosts, IGMP_V2_LEAVE, grp);
+	igmp_packet_handler();
+	CHECK(cleared_slot == -1 && PM() == PORT_BIT(1), "slot zero: keep the other listener");
+	listeners = PORT_BIT(2);
+	build(2, all_hosts, IGMP_V2_LEAVE, grp);
+	igmp_packet_handler();
+	CHECK(cleared_slot == 0, "slot zero: clear on last leave");
+	lookup_result = 0x1abc;
+	build(2, all_hosts, IGMP_V2_LEAVE, grp);
+	igmp_packet_handler();
+	CHECK(cleared_slot == 0xabc, "last leave: clear the full twelve-bit slot");
+	lookup_result = listeners = 0;
 
 #define REC(i) (offsetof(struct wire_in, igmp) + 8 + (i))
 #define RECORDS(n) (uip_buf[offsetof(struct wire_in, igmp) + 7] = (n))
