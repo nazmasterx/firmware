@@ -45,7 +45,13 @@ TABLE_ENV = support.c hw_mock.c env_tables.c $(SRCROOT)/cmd_editor.c \
             $(SRCROOT)/rtl837x_port.c $(SRCROOT)/httpd/page_impl.c \
             $(SRCROOT)/httpd/html_out.c $(SRCROOT)/machine.c
 
-all: run stp
+all: run stp imagebuilder
+
+imagebuilder: $(BUILDDIR)/imagebuilder
+	python3 test_imagebuilder.py $<
+
+$(BUILDDIR)/imagebuilder: $(SRCROOT)/tools/imagebuilder.c | $(BUILDDIR)
+	$(CC) -Wall -o $@ $<
 
 stp:
 	$(MAKE) -C stp
@@ -114,4 +120,4 @@ clean:
 	rm -rf $(BUILDDIR)
 	$(MAKE) -C stp clean
 
-.PHONY: all run stp clean
+.PHONY: all run stp clean imagebuilder
