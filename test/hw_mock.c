@@ -35,6 +35,7 @@
 
 uint8_t sfr_data[4];
 unsigned long hw_reads, hw_writes;
+bool hw_ignore_flush_mode, hw_stall_flush;
 
 static uint32_t      regfile[0x10000];
 static uint32_t      vlan_tbl[4096];
@@ -49,6 +50,7 @@ void hw_reset(void)
 	memset(counters, 0, sizeof(counters));
 	memset(sfr_data, 0, sizeof(sfr_data));
 	hw_reads = hw_writes = 0;
+	hw_ignore_flush_mode = hw_stall_flush = false;
 }
 
 void     hw_reg_set(uint16_t addr, uint32_t v) { regfile[addr] = v; }
@@ -264,6 +266,8 @@ static void stat_exec(uint32_t v)
 static void reg_store(uint16_t addr, uint32_t v)
 {
 	hw_writes++;
+	if (addr == RTL837x_L2_TBL_FLUSH_CNF && hw_ignore_flush_mode)
+		return;
 	regfile[addr] = v;
 	switch (addr) {
 	case RTL837X_TBL_CTRL:
@@ -273,7 +277,7 @@ static void reg_store(uint16_t addr, uint32_t v)
 		}
 		break;
 	case RTL837x_L2_TBL_FLUSH_CTRL:
-		if (v & L2_TBL_FLUSH_EXEC) {
+		if ((v & L2_TBL_FLUSH_EXEC) && !hw_stall_flush) {
 			flush_exec(v);
 			regfile[addr] = v & ~(uint32_t)L2_TBL_FLUSH_EXEC;
 		}
