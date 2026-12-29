@@ -63,6 +63,11 @@ uint8_t *hex = (uint8_t *)hex_chars;
 #endif
 const struct machine machine = {
 	.machine_name = "HOSTTEST",
+#ifdef RTLP_TEST_PORTS
+	.sds_settings[0].usage = SDS_EPHY,
+	.sds_settings[0].sds_settings_t.ephy.type = RTL8261BE,
+	.sds_settings[1].usage = SDS_SFP,
+#endif
 	.log_to_phys_port = { 1, 2, 3, 4, 5, 6, 7, 8, 9 },
 };
 struct machine_runtime machine_detected = { .isRTL8373 = RTLP_TEST_IS8373 };
@@ -78,6 +83,7 @@ uint8_t  vlan_names[VLAN_NAMES_SIZE];
 uint16_t vlan_ptr;
 uint8_t  sfp_pins_last = 0xff;
 uint8_t  sfp_options[2];
+uint8_t  sfp_speed[2];
 char     sfp_module_vendor[2][17];
 char     sfp_module_model[2][17];
 char     sfp_module_serial[2][17];
@@ -110,7 +116,9 @@ void     flash_read_bulk(uint8_t *dst)
 const char *get_flash_size_str(void) { return "2M"; }
 uint8_t  sfp_read_reg(uint8_t slot, uint8_t reg) { (void)slot; (void)reg; return 0; }
 bool     gpio_pin_test(uint8_t pin) { (void)pin; return false; }
+#ifndef RTLP_TEST_PORTS
 void     phy_read(uint8_t phy_id, uint8_t dev_id, uint16_t reg) { (void)phy_id; (void)dev_id; (void)reg; }
+#endif
 void     phy_write(uint8_t phy_id, uint8_t dev_id, uint16_t reg, uint16_t val) { (void)phy_id; (void)dev_id; (void)reg; (void)val; }
 void     phy_reset(uint8_t port) { (void)port; }
 uint8_t  stp_port_role(uint8_t port) { (void)port; return 0; }
