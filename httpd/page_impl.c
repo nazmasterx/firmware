@@ -47,6 +47,7 @@ extern __xdata uint8_t vlan_names[VLAN_NAMES_SIZE];
 
 extern __xdata uint8_t cmd_history[CMD_HISTORY_SIZE];
 extern __xdata uint16_t cmd_history_ptr;
+extern __xdata uint16_t cmd_history_revision;
 
 extern __xdata struct flash_region_t flash_region;
 
@@ -1127,9 +1128,15 @@ found_end:
 void send_cmd_log(void)
 {
 	dbg_string("send_cmd_log called\n");
-	slen = strtox(outbuf, HTTP_RESPONSE_TXT);
-	__xdata uint16_t p = (cmd_history_ptr + 1) & CMD_HISTORY_MASK;
-	__xdata uint8_t found_begin = 0;
+	/* The next write slot stays zero until the ring fills. In particular,
+	 * a 2047-byte log still has a delimiter and starts at byte zero. */
+	__xdata uint8_t full = cmd_history[cmd_history_ptr] != 0;
+	__xdata uint16_t p = full ? (cmd_history_ptr + 1) & CMD_HISTORY_MASK : 0;
+	__xdata uint8_t found_begin = !full;
+	slen = strtox(outbuf, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\n"
+			      "Cache-Control: no-store\r\nX-Log-Revision: ");
+	itoa16_html(cmd_history_revision);
+	str_code_to_html(full ? "\r\nX-Log-Full: 1\r\n\r\n" : "\r\nX-Log-Full: 0\r\n\r\n");
 	dbg_string("History ptr: ");
 	dbg_short(cmd_history_ptr); dbg_char('\n');
 	while (p != cmd_history_ptr && slen < TCP_OUTBUF_SIZE) {
