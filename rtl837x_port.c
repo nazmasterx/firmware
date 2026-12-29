@@ -862,6 +862,10 @@ uint8_t port_lag_of(uint8_t port) __banked
 }
 
 
+/* An explicit laghash can have exactly the same bits as a chip reset.
+ * LACP reprograms the member mask whenever a link joins or leaves. */
+static __xdata uint8_t explicit_hash = 0;
+
 /*
  * Configure LAGs
  * Sets the members via port bitmask of a given Link Aggregation Group
@@ -878,7 +882,7 @@ void port_lag_members_set(__xdata uint8_t lag, __xdata uint16_t members) __banke
 		return;
 	}
 	reg_read_m(RTL837X_TRK_HASH_CTRL_BASE + (lag << 2));
-	if (!(sfr_data[0] | sfr_data[1] | sfr_data[2])
+	if (!(explicit_hash & (1 << lag)) && !(sfr_data[0] | sfr_data[1] | sfr_data[2])
 	    && (sfr_data[3] == LAG_HASH_RESET || sfr_data[3] == 0))
 		REG_SET(RTL837X_TRK_HASH_CTRL_BASE + (lag << 2), LAG_HASH_DEFAULT);
 	REG_WRITE(RTL837X_TRK_MBR_CTRL_BASE + (lag << 2), 0, 0, members >> 8, members & 0xff);
@@ -897,6 +901,7 @@ void port_lag_hash_set(__xdata uint8_t lag, __xdata uint8_t hash_bits) __banked
 		print_string("Link aggregation group out of range\n");
 		return;
 	}
+	explicit_hash |= 1 << lag;
 	REG_WRITE(RTL837X_TRK_HASH_CTRL_BASE + (lag << 2), 0, 0, 0, hash_bits);
 }
 
