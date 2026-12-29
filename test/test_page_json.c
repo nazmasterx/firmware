@@ -330,12 +330,40 @@ static void t_ports(void)
 	CHECK(has("\"enabled\":true,\"adv\":[\"10G\"]"), "10G only");
 }
 
+extern void linkspeed_to_json(uint8_t port);
+
+static void t_link_fields(void)
+{
+	/* Deliberately make MAC_LINK_STS disagree with LINK_STS and set
+	 * reserved bits. Mirrored fields would hide an octet mix-up. */
+	hw_reset();
+	unsigned wrong_masks = 0, wrong_speeds = 0;
+	hw_reg_set(RTL837X_REG_LINKS, 0x55555555);
+	hw_reg_set(RTL837X_REG_LINKS_89, 0x44);
+	for (uint32_t links = 0; links < 1024; links++) {
+		hw_reg_set(RTL837X_REG_LINKS_STS, ((links ^ 1023) << 16) | 0xfc00 | links);
+		if (port_link_mask() != links)
+			wrong_masks++;
+		for (uint8_t port = 0; port < CPU_LOGICAL_PORT; port++) {
+			const char *want = !(links & PORT_BIT(port)) ? "DOWN" :
+				port == 8 ? "10G" : "2.5G";
+			slen = 0;
+			linkspeed_to_json(port);
+			if (strcmp(body(), want))
+				wrong_speeds++;
+		}
+	}
+	CHECK(!wrong_masks, "all 1024 carrier masks use only LINK_STS bits 9:0");
+	CHECK(!wrong_speeds, "all 9216 link displays use the matching physical carrier");
+}
+
 int main(void)
 {
 	printf("== httpd/page_impl.c JSON tests ==\n");
 	t_history();
 	t_vlan();
 	t_lag_check();
+	t_link_fields();
 	t_vlanlist();
 	t_l2();
 	t_l2_page();

@@ -42,7 +42,7 @@ void lldp_init(void) __banked
 static uint16_t lldp_links(void) __reentrant
 {
     reg_read_m(RTL837X_REG_LINKS_STS);
-    return ((uint16_t)sfr_data[2] << 8) | sfr_data[1];
+    return RTL837X_LINK_BITMAP(sfr_data);
 }
 
 void lldp_tick(void) __banked

@@ -78,6 +78,9 @@
 #define RTL837X_REG_LINKS	0x63f0
 #define RTL837X_REG_LINKS_89	0x63f4
 #define RTL837X_REG_LINKS_STS	0x63E8
+/* LINK_STS is bits 9:0. Bits 25:16 are the separate MAC_LINK_STS.
+ * reg_read_m stores the least significant octet last. */
+#define RTL837X_LINK_BITMAP(d) ((uint16_t)(((uint16_t)((d)[2] & 3) << 8) | (d)[3]))
 /* Per-port status bits: bit N is chip port N */
 #define RTL837X_MAC_TX_PAUSE_STS	0x63FC
 #define RTL837X_MAC_RX_PAUSE_STS	0x6400
