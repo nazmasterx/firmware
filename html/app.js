@@ -218,7 +218,7 @@ var LANG = {
         v_vid_first: "Enter a VLAN ID first",
         v_mgmt_q: "Set VLAN {n} as management VLAN?",
         v_vid_dup: "VLAN ID already exists",
-        v_mgmt_d: "The switch will start tagging its own traffic with that VLAN. If the port you are connected through does not carry it, this page becomes unreachable and the setting can only be undone over the console.",
+        v_mgmt_d: "Reconnect through the new management VLAN and confirm within 90 seconds.",
         v_mgmt_tt: "The management VLAN cannot be deleted, you need to assign management to another VLAN first.",
         l2_title: "MAC address table",
         l2_filter: "filter...",
@@ -320,6 +320,10 @@ var LANG = {
         sy_ip_err: "Invalid IP / netmask / gateway",
         sy_host_err: "Hostname: 1-23 printable characters, no spaces or quotes",
         sy_net_q: "Apply network settings?",
+        trial_note: "Reconnect and confirm within 90 seconds. Otherwise the switch restores the previous settings.",
+        trial_wait: "Management change pending. Keep these settings?",
+        trial_revert: "Revert now",
+        trial_error: "Check the switch at its new address. Unconfirmed changes revert after 90 seconds.",
         sy_net_d: "The management IP changes to {ip}: this page will need to be reopened there.",
         sy_ip_changed: "IP changed, reconnect at http://{ip}/",
         sy_dhcp_q: "Switch to DHCP?",
@@ -2995,9 +2999,43 @@ function renderInfo() {
     if (S.info.sw_ver) $("fver").textContent = "RTLPlayground " + S.info.sw_ver;
 }
 
+var trialTimer = null;
+function showTrial(id) {
+    var bar = $("trialBar");
+    // An automatic rollback invalidates the port and VLAN editors.
+    if (!id && !bar.hidden) {
+        location.reload();
+        return;
+    }
+    clearTimeout(trialTimer);
+    bar.hidden = !id;
+    $("saveBtn").disabled = !!id;
+    if (!id) return;
+    function decide(action) {
+        postCmd(action + " " + id, true).then(function() {
+            location.reload();
+        }).catch(function() { toast(t("trial_error"), "err") });
+    }
+    $("trialKeep").onclick = function() { decide("confirm") };
+    $("trialUndo").onclick = function() { decide("revert") };
+    trialTimer = setTimeout(function() { pollInfo().catch(function() {}) }, 4000);
+}
+
+function tryNetwork(lines) {
+    // One POST arms the switch and applies the whole edit. Confirmation
+    // is a separate request after reading back the new management state.
+    return postCmd("trial\n" + lines.join("\n"), true).then(function() {
+        return pollInfo();
+    }).catch(function(e) {
+        toast(e.message || t("trial_error"), "err");
+        throw e;
+    });
+}
+
 function pollInfo() {
     return getJSON("/information.json").then(function(j) {
         S.info = j;
+        showTrial(j.trial || 0);
         renderInfo()
     });
 }
@@ -3980,12 +4018,10 @@ function vlanApply() {
         tail_cmds.push("vlan " + vid + " mgmt");
     }
     var cmd = top_cmds.concat(tail_cmds);
-    postCmd(cmd.join("\n"), true).then(function() {
-        toast(t("t_cmds", {
-            n: cmd.length
-        }), "ok")
-    }).then(vlanRefresh).catch(function() {}).then(function() {
-        vlanLoad(vid)
+    confirmModal(t("v_mgmt"), t("trial_note"), function() {
+        tryNetwork(cmd).then(vlanRefresh).then(function() {
+            vlanLoad(vid);
+        }).catch(function() {});
     });
 }
 $("vapply").addEventListener("click", vlanApply);
@@ -5000,15 +5036,11 @@ $("sy-apply").addEventListener("click", function() {
     else if (!dhcp) cmds.push("ip " + ip + "\nnetmask " + mask + "\ngw " + gw + "\ndns server " + (d1 || "0.0.0.0") + (d2 ? " " + d2 : ""));
     if (!cmds.length) return;
     var changingIp = !dhcp && ip !== S.info.ip_address;
-    confirmModal(toDhcp ? t("sy_dhcp_q") : t("sy_net_q"), toDhcp ? t("sy_dhcp_d") : changingIp ? t("sy_net_d", {
-        ip: ip
-    }) : "", function() {
-        postCmds(cmds).then(function() {
-            if (changingIp) toast(t("sy_ip_changed", {
-                ip: ip
-            }), "ok");
-            else sysLoad();
-        }).catch(function() {});
+    var detail = toDhcp ? t("sy_dhcp_d") : changingIp ? t("sy_net_d", {ip: ip}) : "";
+    confirmModal(toDhcp ? t("sy_dhcp_q") : t("sy_net_q"), detail + " " + t("trial_note"), function() {
+        tryNetwork(cmds).catch(function() {
+            toast(t("trial_error"), "err");
+        });
     });
 });
 $("sy-igmp").addEventListener("change", function() {

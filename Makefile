@@ -217,6 +217,7 @@ SRCS = \
 	boot.c \
 	sfp.c \
 	dns.c \
+	mgmt_trial.c \
 	dns_cli.c \
 	ntp.c \
 	ntp_cli.c \

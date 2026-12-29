@@ -8,6 +8,7 @@
 #include <8051.h>
 #include "cmd_parser.h"
 #include "rtl837x_common.h"
+#include "mgmt_trial.h"
 #include "rtl837x_port.h"
 #include "rtl837x_flash.h"
 #include "rtl837x_phy.h"
@@ -625,6 +626,8 @@ err:
 }
 
 
+static __xdata uint8_t trial_applying = 0;
+
 void parse_vlan(void)
 {
 	vlan_settings.vlan = 0;
@@ -661,6 +664,11 @@ void parse_vlan(void)
 		// Other commands vlan 0 is invalid
 		if (!vlan_settings.vlan)
 			goto err;
+
+		if (trial_applying && !trial_record_vlan(vlan_settings.vlan)) {
+			cmd_error("VLAN checkpoint full\n");
+			return;
+		}
 
 		if (cmd_words_len == 3 && cmd_compare(2, "d")) {
 			vlan_delete(vlan_settings.vlan);
@@ -1911,6 +1919,30 @@ void cmd_parser(void) __banked
 	print_byte(cmd_words_b[6]); write_char('\n');
 #endif
 	if (cmd_words_len >= 1) {
+		/* A decision must arrive after the complete trial request. No
+		 * unrelated command may change state behind the checkpoint. */
+		if (trial_applying) {
+			if (!(cmd_compare(0, "ip") || cmd_compare(0, "gw") || cmd_compare(0, "netmask")
+			    || cmd_compare(0, "hostname") || cmd_compare(0, "vlan") || cmd_compare(0, "pvid")
+			    || (cmd_compare(0, "dns") && cmd_compare(1, "server")))) {
+				cmd_error("Unsupported management change\n");
+				return;
+			}
+		} else if (trial_id) {
+			trial_poll();
+			__xdata uint8_t digits = cmd_words_len == 2 ? atoi_short(cmd_words_b[1]) : 0;
+			if (trial_id && digits
+			    && atoi_results_short == trial_id && cmd_is_space_or_nul(cmd_words_b[1] + digits)
+			    && (cmd_compare(0, "confirm") || cmd_compare(0, "revert"))) {
+				if (cmd_compare(0, "confirm"))
+					trial_id = 0;
+				else
+					trial_revert();
+			} else {
+				cmd_error("Check the pending management change\n");
+			}
+			return;
+		}
 		if (cmd_compare(0, "reset")) {
 			print_string("\nRESET\n\n");
 			reset_chip();
@@ -2251,7 +2283,7 @@ config_done:
 // Execute multiple commands
 // If a command is too long or can't be tokenized, remaining commands are not executed
 // Returns the status via `err_status`-variable.
-void execute_commands(__xdata uint8_t *p) __banked {
+static void run_commands(__xdata uint8_t *p) {
 	__xdata uint8_t failed = ERR_OK;
 	err_status = ERR_OK;
 	uint8_t cmd_idx = 0;
@@ -2285,6 +2317,24 @@ void execute_commands(__xdata uint8_t *p) __banked {
 		}
 		p++;
 	};
+}
+
+void execute_commands(__xdata uint8_t *p) __banked
+{
+	if (!strstart(p, "trial\n")) {
+		run_commands(p);
+		return;
+	}
+	if (trial_id || !p[6]) {
+		cmd_error("Cannot start management change\n");
+		return;
+	}
+	trial_begin();
+	trial_applying = 1;
+	run_commands(p + 6);
+	trial_applying = 0;
+	if (err_status != ERR_OK)
+		trial_revert();
 }
 
 #ifdef HEALTH

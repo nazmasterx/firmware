@@ -2,6 +2,7 @@
 #include "httpd.h"
 #include "page_impl.h"
 #include "rtl837x_common.h"
+#include "mgmt_trial.h"
 #include "rtl837x_regs.h"
 #include "cmd_parser.h"
 #include "rtl837x_flash.h"
@@ -768,6 +769,13 @@ void handle_post(uint16_t body_off)
 
 		pre_acc = 0;
 		p = (__xdata uint8_t *)uip_appdata + body_off;
+		if (trial_id && (is_word(request_path, "upload") || is_word(request_path, "config"))) {
+			if (authenticated)
+				send_bad_request();
+			else
+				send_unauthorized();
+			return;
+		}
 		if (is_word(request_path, "upload")) {
 			if (!authenticated) {
 				send_unauthorized();
@@ -1011,6 +1019,10 @@ newdata:
 			if (!authenticated) {
 				dbg_string("Not authorized!\n");
 				send_unauthorized();
+				goto do_send;
+			}
+			if (trial_id && is_word(q, "/cmd_log_clear")) {
+				send_bad_request();
 				goto do_send;
 			}
 			dbg_string("Not file entry\n");

@@ -6,6 +6,7 @@
 #include "rtl837x_sfr.h"
 #include "rtl837x_regs.h"
 #include "rtl837x_common.h"
+#include "mgmt_trial.h"
 #include "rtl837x_flash.h"
 #include "rtl837x_pins.h"
 #include "rtl837x_phy.h"
@@ -1206,6 +1207,7 @@ static void handle_tick(void)
 	if (timer_expired(&second)) {
 		timer_reset(&second);
 		second_counter++;
+		trial_poll();
 
 		// Check for button presses once a second
 		handle_button();
