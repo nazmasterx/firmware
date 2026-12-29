@@ -134,6 +134,7 @@ __xdata uint8_t  stp_lag;
 #define MAXAGE_S	(stp_root_port == 0xff ? stp_maxage_s : stp_root_maxage)
 #define FWD_S		(stp_root_port == 0xff ? stp_fwddelay_s : stp_root_fwd)
 #define FWD_TICKS	((uint16_t)FWD_S * STP_HZ)
+#define RB_TICKS	((uint16_t)2 * stp_hello_s * STP_HZ)
 #define P2P(i)		(stp_pp2p[i] != 2)
 #define STP_RUNS(i)	((stp_pflags[i] & (STP_PF_ENABLED | STP_PF_TRIPPED)) == STP_PF_ENABLED)
 #define SEND_RSTP(i)	(stp_rstp && !((stp_legacy >> (i)) & 1))
@@ -523,9 +524,12 @@ static void stp_tc_detected(uint8_t port) __reentrant
 
 static void stp_forward_now(uint8_t port) __reentrant
 {
+	/* Neither an Agreement nor a new root's Proposal proves that our
+	 * returned BPDUs have stopped. Let the normal delays clear a hold.
+	 * A Proposal must also respect the root's recent-backup timer. */
+	if (stp_loop_held[port] || (port == stp_root_port && stp_rbwhile[port]))
+		return;
 	port_timers[port] = 0;
-	stp_loop_held[port] = 0;
-	stp_backup &= ~((uint16_t)1 << port);
 	stp_state_set(port, STP_FORWARDING);
 	print_string("STP: rapid transition, port forwarding ");
 	print_port_nl(port);
@@ -579,6 +583,8 @@ static void stp_loop_hold_peer(uint8_t port, uint8_t by) __reentrant
 		stp_state_set(port, STP_DISCARDING);
 	stp_loop_held[port] = by + 1;
 	stp_backup |= (uint16_t)1 << port;
+	/* Another BPDU or a link change may precede the next timer tick. */
+	stp_rbwhile[port] = RB_TICKS;
 	port_timers[port] = FWD_TICKS;
 }
 
@@ -1246,6 +1252,7 @@ void stp_timers(void) __banked
 					}
 				} else {
 					port_timers[stp_i] = 0;
+					stp_loop_held[stp_i] = 0;
 					stp_info_while[stp_i] = 0;
 					stp_rrwhile[stp_i] = 0;
 					stp_reroot &= ~((uint16_t)1 << stp_i);
@@ -1279,7 +1286,7 @@ void stp_timers(void) __banked
 		else if (stp_rrwhile[stp_i] && !--stp_rrwhile[stp_i])
 			stp_reroot &= ~((uint16_t)1 << stp_i);
 		if ((stp_backup >> stp_i) & 1)
-			stp_rbwhile[stp_i] = (uint16_t)2 * stp_hello_s * STP_HZ;
+			stp_rbwhile[stp_i] = RB_TICKS;
 		else if (stp_rbwhile[stp_i])
 			stp_rbwhile[stp_i]--;
 		stp_migrate_check(stp_i);
