@@ -153,3 +153,15 @@ slave rejoins after it comes back.
 * Selection compares the partner's system only, not its key: two aggregates
   that one partner system offers on the same group land in one trunk here.
 * Member compatibility is not validated; see #377.
+
+## Hash presets
+
+The web controls select both source and destination fields. L2 selects MAC
+addresses (0x06), L2 + L3 adds IP addresses (0x1e), and L2 + L3 + L4 adds
+transport ports (0x7e). Each preset leaves the ingress port unchecked.
+Review the fields and press Apply to change the running switch, then save
+to keep the selection across restarts. A custom selection matching the
+reset register (0x3f) stays in effect when active LACP members change.
+
+Multiple flows can land on the same link. A preset does not increase the
+speed of one connection or select the partner's transmit policy.
