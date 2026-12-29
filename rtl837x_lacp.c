@@ -104,6 +104,10 @@ static __xdata struct timer lacp_step_timer;
 __xdata uint16_t lacp_lag_ports[LACP_NUM_LAGS];
 __xdata uint8_t  lacp_port_lag[10];
 __xdata uint8_t  lacp_agg_sys[LACP_NUM_LAGS][MAC_ADDR_LEN];
+/* One remote aggregator per local LAG. Its operational key is local to
+ * the remote system and need not equal our own group number. */
+static __xdata uint16_t lacp_agg_key[LACP_NUM_LAGS];
+static __xdata uint16_t lacp_agg_prio[LACP_NUM_LAGS];
 __xdata uint8_t  lacp_agg_valid[LACP_NUM_LAGS];
 __xdata uint16_t lacp_members_last[LACP_NUM_LAGS];
 
@@ -125,9 +129,21 @@ static uint8_t lacp_sys_eq(__xdata uint8_t *a, __xdata uint8_t *b)
 }
 
 
-static uint8_t lacp_port_selected(uint8_t port)
+/* Separate leaf helpers keep the indexed 16-bit operands in registers
+ * on SDCC. Internal RAM is shared with the calling state machines. */
+static uint8_t lacp_key_matches(uint8_t port)
 {
-	uint8_t lag = lacp_port_lag[port];
+	return lacp_partner_key[port] == lacp_agg_key[lacp_port_lag[port]];
+}
+
+static void lacp_adopt_key(uint8_t port)
+{
+	lacp_agg_key[lacp_port_lag[port]] = lacp_partner_key[port];
+}
+
+static uint8_t lacp_port_selected(__xdata uint8_t port)
+{
+	__xdata uint8_t lag = lacp_port_lag[port];
 	if (lag == LACP_LAG_NONE)
 		return 0;
 	if (lacp_rx_state[port] != LACP_RX_CURRENT)
@@ -135,6 +151,8 @@ static uint8_t lacp_port_selected(uint8_t port)
 	if (!(lacp_partner_state[port] & LACP_STATE_AGGREGATION))
 		return 0;
 	if (!lacp_agg_valid[lag])
+		return 0;
+	if (!lacp_key_matches(port) || lacp_partner_sys_prio[port] != lacp_agg_prio[lag])
 		return 0;
 	return lacp_sys_eq(lacp_partner_sys[port], lacp_agg_sys[lag]);
 }
@@ -234,6 +252,17 @@ void lacp_send(uint8_t port) __banked
 }
 
 
+static void lacp_adopt(__xdata uint8_t port)
+{
+	__xdata uint8_t lag = lacp_port_lag[port];
+	if (!lacp_agg_valid[lag] && (lacp_partner_state[port] & LACP_STATE_AGGREGATION)) {
+		lacp_adopt_key(port);
+		lacp_agg_prio[lag] = lacp_partner_sys_prio[port];
+		memcpy(lacp_agg_sys[lag], lacp_partner_sys[port], MAC_ADDR_LEN);
+		lacp_agg_valid[lag] = 1;
+	}
+}
+
 void lacp_in(void) __banked
 {
 	__xdata uint8_t port, lag;
@@ -283,10 +312,7 @@ void lacp_in(void) __banked
 	if ((lacp_partner_state[port] & LACP_STATE_TIMEOUT) && lacp_periodic[port] > LACP_FAST_PERIODIC)
 		lacp_periodic[port] = LACP_FAST_PERIODIC;
 
-	if (!lacp_agg_valid[lag]) {
-		memcpy(lacp_agg_sys[lag], LACP_I->actor.sys, MAC_ADDR_LEN);
-		lacp_agg_valid[lag] = 1;
-	}
+	lacp_adopt(port);
 
 	if (lacp_mux_machine(port))
 		lacp_ntt[port] = 1;
@@ -335,8 +361,7 @@ static void lacp_step(void)
 		if (!lacp_agg_valid[lag])
 			continue;
 		for (uint8_t i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
-			if (lacp_port_lag[i] == lag && lacp_rx_state[i] == LACP_RX_CURRENT
-			    && lacp_sys_eq(lacp_partner_sys[i], lacp_agg_sys[lag])) {
+			if (lacp_port_lag[i] == lag && lacp_port_selected(i)) {
 				any_current = 1;
 				break;
 			}
