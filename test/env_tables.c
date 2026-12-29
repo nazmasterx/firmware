@@ -70,6 +70,9 @@ struct machine_runtime machine_detected = { .isRTL8373 = RTLP_TEST_IS8373 };
 /* ---- firmware state the modules read or write ---- */
 uint8_t  outbuf[TCP_OUTBUF_SIZE];
 uint16_t slen;
+#ifndef RTLP_TRIAL_TEST
+uint16_t trial_id;
+#endif
 uint16_t management_vlan = 1;
 uint16_t cont_len;
 uint32_t cont_addr;
