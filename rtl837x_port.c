@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include "rtl837x_common.h"
+#include "mgmt_trial.h"
 #include "rtl837x_sfr.h"
 #include "rtl837x_regs.h"
 #include "rtl837x_port.h"
@@ -104,6 +105,18 @@ static void port_pvid_write(uint8_t port, __xdata uint16_t pvid)
 	} else {
 		REG_WRITE(reg, sfr_data[0], sfr_data[1], (sfr_data[2] & 0xf0) | (pvid >> 8), pvid);
 	}
+}
+
+void trial_write_pvid(uint8_t port, __xdata uint16_t vid) __banked
+{
+	port_pvid_write(port, vid);
+}
+
+void trial_write_vlan(uint16_t vid, __xdata uint8_t *word) __banked
+{
+	REG_WRITE(RTL837x_TBL_DATA_IN_A, word[0], word[1], word[2], word[3]);
+	REG_WRITE(RTL837X_TBL_CTRL, vid >> 8, vid, TBL_VLAN, TBL_WRITE | TBL_EXECUTE);
+	wait_table_ready();
 }
 
 void port_pvid_set(uint8_t port, __xdata uint16_t pvid) __banked
