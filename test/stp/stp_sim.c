@@ -217,7 +217,9 @@ void reg_read_m(uint16_t addr)
 	if (addr == RTL837X_MSTP_STATES)
 		memcpy(sfr_data, mstp_reg, 4);
 	else if (addr == RTL837X_REG_LINKS_STS) {
-		sfr_data[1] = (uint8_t)sim_links;
+		/* MAC_LINK_STS may differ while the port is settling. */
+		sfr_data[1] = (uint8_t)~sim_links;
+		sfr_data[3] = (uint8_t)sim_links;
 		sfr_data[2] = (uint8_t)(sim_links >> 8);
 	} else if (addr == RTL837X_REG_LINKS || addr == RTL837X_REG_LINKS_89) {
 		uint8_t base = (addr == RTL837X_REG_LINKS) ? 0 : 8;
