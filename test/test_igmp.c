@@ -580,6 +580,34 @@ int main(int argc, char **argv)
 	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(7)),
 	      "the latest VID retains its router after cache wrap");
 
+	/* No reports arrive while the old querier is disconnected. */
+	igmp_enable();
+	build_tagged(6, 1, all_hosts, IGMP_QUERY, none);
+	igmp_packet_handler();
+	build_tagged(6, 20, all_hosts, IGMP_QUERY, none);
+	igmp_packet_handler();
+	igmp_link_change(PORT_BIT(5));
+	CHECK(lut == 1 && lm_act == LOOKUP_MISS_DROP_9, "unrelated link change preserves filtering");
+	igmp_link_change(PORT_BIT(6));
+	CHECK(lut == 0 && lm_act == LOOKUP_MISS_FLOOD, "querier gone: flood before another IGMP packet");
+	build_tagged(2, 1, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
+	      == HTONS(PMASK_9 & ~PORT_BIT(2)), "bounce: forget old querier in VLAN 1");
+	build_tagged(2, 20, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
+	      == HTONS(PMASK_9 & ~PORT_BIT(2)), "bounce: forget old querier in VLAN 20");
+
+	lag_members[2] = PORT_BIT(6) | PORT_BIT(7);
+	build_tagged(6, 1, all_hosts, IGMP_QUERY, none);
+	igmp_packet_handler();
+	igmp_link_change(PORT_BIT(6));
+	build_tagged(2, 1, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() == 1 && ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask
+	      == HTONS(PORT_BIT(7)) && lut == 1, "querier remains on surviving LAG member");
+	igmp_link_change(PORT_BIT(7));
+	CHECK(lut == 0 && lm_act == LOOKUP_MISS_FLOOD, "last LAG member lost: flood immediately");
+	lag_members[2] = 0;
+
 	if (fails) {
 		printf("test_igmp: %d FAILED\n", fails);
 		return 1;
