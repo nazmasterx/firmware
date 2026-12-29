@@ -254,7 +254,8 @@ void lacp_in(void) __banked
 		return;
 
 	lag = lacp_port_lag[port];
-	if (lag == LACP_LAG_NONE)
+	/* The link interrupt can precede delivery of an already queued PDU. */
+	if (lag == LACP_LAG_NONE || lacp_rx_state[port] == LACP_RX_PORT_DISABLED)
 		return;
 	if (lacp_sys_eq(LACP_I->actor.sys, uip_ethaddr.addr))
 		return;
@@ -300,6 +301,16 @@ void lacp_in(void) __banked
 
 
 
+/* Do not echo the old link's peer in a fresh Partner TLV. */
+static void lacp_clear_peer(uint8_t port)
+{
+	memset(lacp_partner_sys[port], 0, MAC_ADDR_LEN);
+	lacp_partner_sys_prio[port] = 0;
+	lacp_partner_key[port] = 0;
+	lacp_partner_port_prio[port] = 0;
+	lacp_partner_port[port] = 0;
+}
+
 static void lacp_step(void)
 {
 	for (uint8_t i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
@@ -318,6 +329,7 @@ static void lacp_step(void)
 
 		if (lacp_timeout[i]) {
 			if (!--lacp_timeout[i]) {
+				lacp_clear_peer(i);
 				lacp_rx_state[i] = LACP_RX_DEFAULTED;
 				lacp_partner_state[i] = LACP_STATE_DEFAULTED;
 				if (lacp_mux_machine(i))
@@ -371,7 +383,8 @@ void lacp_link_change(uint16_t bounced) __banked
 	for (uint8_t i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
 		if (lacp_port_lag[i] == LACP_LAG_NONE || !(lacp_scratch_mask & PORT_BIT(i)))
 			continue;
-		lacp_partner_state[i] &= ~LACP_STATE_SYNC;
+		lacp_clear_peer(i);
+		lacp_partner_state[i] = LACP_STATE_DEFAULTED;
 		if (lacp_link_last & PORT_BIT(i)) {
 			lacp_rx_state[i] = LACP_RX_EXPIRED;
 			lacp_partner_state[i] |= LACP_STATE_TIMEOUT;
@@ -392,15 +405,21 @@ static void lacp_port_init(uint8_t port)
 {
 	lacp_actor_state[port] = LACP_STATE_ACTIVITY | LACP_STATE_AGGREGATION |
 		LACP_STATE_TIMEOUT;
-	lacp_rx_state[port] = (port_link_mask() & PORT_BIT(port)) ?
-		LACP_RX_EXPIRED : LACP_RX_PORT_DISABLED;
+	/* The engine may already be tracking other groups. Update only this
+	 * candidate's baseline so its next carrier transition is visible. */
+	if (port_link_mask() & PORT_BIT(port)) {
+		lacp_link_last |= PORT_BIT(port);
+		lacp_rx_state[port] = LACP_RX_EXPIRED;
+	} else {
+		lacp_link_last &= ~PORT_BIT(port);
+		lacp_rx_state[port] = LACP_RX_PORT_DISABLED;
+	}
 	lacp_partner_state[port] = LACP_STATE_DEFAULTED | LACP_STATE_TIMEOUT;
-	memset(lacp_partner_sys[port], 0, MAC_ADDR_LEN);
-	lacp_partner_key[port] = 0;
-	lacp_partner_port[port] = 0;
+	lacp_clear_peer(port);
 	lacp_periodic[port] = LACP_FAST_PERIODIC;
-	lacp_timeout[port] = LACP_SHORT_TIMEOUT;
 	lacp_ntt[port] = lacp_rx_state[port] == LACP_RX_EXPIRED;
+	/* A disabled port must wait for carrier, never expire into DEFAULTED. */
+	lacp_timeout[port] = lacp_ntt[port] ? LACP_SHORT_TIMEOUT : 0;
 	lacp_rx_count[port] = 0;
 }
 
@@ -411,7 +430,7 @@ static void lacp_port_release(uint8_t port)
 	lacp_partner_state[port] = 0;
 	lacp_rx_state[port] = LACP_RX_INITIALIZE;
 	lacp_rx_count[port] = 0;
-	memset(lacp_partner_sys[port], 0, MAC_ADDR_LEN);
+	lacp_clear_peer(port);
 }
 
 static uint8_t lacp_any_lag(void)
