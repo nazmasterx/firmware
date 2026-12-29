@@ -2,6 +2,7 @@
 
 #include "rtl837x_sfr.h"
 #include "rtl837x_common.h"
+#include "mgmt_trial.h"
 #include "rtl837x_regs.h"
 #include "rtl837x_storm.h"
 #include "rtl837x_port.h"
@@ -226,6 +227,8 @@ void send_basic_info(void)
 	itoa16_html(syslog_state.server_port);
 	str_code_to_html("\"," JSONQUOTE("session_timeout") ":");
 	itoa16_html(session_timeout);
+	str_code_to_html("," JSONQUOTE("trial") ":");
+	itoa16_html(trial_id);
 	slen += strtox(outbuf + slen, dhcp_state.state == DHCP_OFF ? ("," JSONQUOTE("ip_source") ":" JSONQUOTE("static")) : ("," JSONQUOTE("ip_source") ":" JSONQUOTE("dhcp")));
 	slen += strtox(outbuf + slen, "," JSONQUOTE("mac_address") ":\"");
 	byte_to_html(uip_ethaddr.addr[0]); char_to_html(':');
