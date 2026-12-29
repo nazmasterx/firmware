@@ -37,6 +37,7 @@ var LANG = {
         c_close: "Close",
         c_refresh: "Refresh",
         c_off: "off",
+        p_empty: "empty",
         c_offc: "Off",
         c_down: "down",
         c_on: "On",
@@ -91,7 +92,7 @@ var LANG = {
         pt_conn: "Devices learned",
         pt_speed: "Speed",
         pt_mtu: "MTU",
-        pt_sfp_note: "SFP speed is set per slot and is not saved in the startup config.",
+        pt_sfp_note: "SFP+ uses the front-panel port number. Apply a rate, then save to flash to keep it after a restart. The SFP+ cage has no on/off control.",
         pt_name_err: "Port name: 1-15 characters, no spaces",
         pt_mtu_err: "MTU must be 64-16383",
         stp_title: "Spanning tree",
@@ -423,6 +424,7 @@ var LANG = {
         c_close: "閉じる",
         c_refresh: "更新",
         c_off: "オフ",
+        p_empty: "空",
         c_offc: "オフ",
         c_down: "リンクダウン",
         c_on: "オン",
@@ -477,7 +479,7 @@ var LANG = {
         pt_conn: "学習済みデバイス",
         pt_speed: "速度",
         pt_mtu: "MTU",
-        pt_sfp_note: "SFP の速度はスロット単位で設定され、起動設定には保存されません。",
+        pt_sfp_note: "SFP+ は前面のポート番号を使用します。速度を適用し、再起動後も保持するにはフラッシュに保存してください。SFP+ はオン／オフを切り替えられません。",
         pt_name_err: "ポート名: 1〜15 文字、空白不可",
         pt_mtu_err: "MTU は 64〜16383 の範囲で指定してください",
         stp_title: "スパニングツリー",
@@ -734,6 +736,7 @@ var LANG = {
         c_close: "关闭",
         c_refresh: "刷新",
         c_off: "关",
+        p_empty: "空",
         c_offc: "关",
         c_down: "未连接",
         c_on: "开",
@@ -788,7 +791,7 @@ var LANG = {
         pt_conn: "已学习设备",
         pt_speed: "速率",
         pt_mtu: "MTU",
-        pt_sfp_note: "SFP 速率按插槽设置，不会保存到启动配置。",
+        pt_sfp_note: "SFP+ 使用前面板端口编号。应用速率后，请保存至闪存以在重启后保留。SFP+ 不支持开关控制。",
         pt_name_err: "端口名称: 1-15 个字符，不能包含空格",
         pt_mtu_err: "MTU 范围为 64-16383",
         stp_title: "生成树",
@@ -1119,6 +1122,7 @@ var LANG = {
         c_close: "Cerrar",
         c_refresh: "Actualizar",
         c_off: "apagado",
+        p_empty: "vacío",
         c_offc: "Apagado",
         c_down: "caído",
         c_on: "Encendido",
@@ -1172,7 +1176,7 @@ var LANG = {
         pt_conn: "Dispositivos aprendidos",
         pt_speed: "Velocidad",
         pt_mtu: "MTU",
-        pt_sfp_note: "La velocidad del SFP se ajusta por ranura y no se guarda en la configuración de inicio.",
+        pt_sfp_note: "SFP+ usa el número del puerto frontal. Aplica la velocidad y guárdala en la memoria flash para conservarla tras reiniciar. SFP+ no tiene interruptor.",
         pt_name_err: "Nombre de puerto: 1-15 caracteres, sin espacios",
         pt_mtu_err: "El MTU debe estar entre 64 y 16383",
         stp_title: "Árbol de expansión",
@@ -1510,6 +1514,7 @@ var LANG = {
         c_close: "Fermer",
         c_refresh: "Rafraîchir",
         c_off: "arrêt",
+        p_empty: "vide",
         c_offc: "Arrêt",
         c_down: "arrêt",
         c_on: "Marche",
@@ -1564,7 +1569,7 @@ var LANG = {
         pt_conn: "Appareils appris",
         pt_speed: "Vitesse",
         pt_mtu: "MTU",
-        pt_sfp_note: "La vitesse SFP est paramétrée pour le port et n'est pas enregistrée dans la configuration de démarrage.",
+        pt_sfp_note: "Le numéro SFP+ correspond au port en façade. Appliquez le débit puis enregistrez-le en mémoire flash. Le port SFP+ ne dispose pas de commande marche/arrêt.",
         pt_name_err: "Nom du port: 1 à 15 caractères, sans espaces",
         pt_mtu_err: "MTU doit être compris entre 64 et 16383",
         stp_title: "Spanning Tree Protocol",
@@ -1898,6 +1903,7 @@ var LANG = {
         c_close: "Schliessen",
         c_refresh: "Aktualisieren",
         c_off: "aus",
+        p_empty: "leer",
         c_offc: "Aus",
         c_down: "getrennt",
         c_on: "Ein",
@@ -1952,7 +1958,7 @@ var LANG = {
         pt_conn: "Gelernte Geräte",
         pt_speed: "Geschwindigkeit",
         pt_mtu: "MTU",
-        pt_sfp_note: "Die SFP-Geschwindigkeit wird pro Steckplatz gesetzt und nicht in der Startkonfiguration gespeichert.",
+        pt_sfp_note: "SFP+ verwendet die Portnummer der Frontplatte. Geschwindigkeit anwenden und im Flash speichern, damit sie nach dem Neustart erhalten bleibt. SFP+ hat keinen Ein/Aus-Schalter.",
         pt_name_err: "Port-Name: 1-15 Zeichen, keine Leerzeichen",
         pt_mtu_err: "MTU muss zwischen 64 und 16383 liegen",
         stp_title: "Spanning Tree",
@@ -2284,7 +2290,6 @@ function i18nApply() {
 var S = {
     ports: [],
     n: 0,
-    sfpSlot: [],
     info: {},
     detail: null,
     tip: null,
@@ -2329,7 +2334,7 @@ function badge(txt, cls, tip) {
 }
 
 function linkBadge(p) {
-    return !p.enabled ? badge(t("c_off")) : (p.link != "DOWN" ? badge(p.link, "ok") : badge(t("c_down")));
+    return !p.enabled ? badge(t(p.isSFP ? "p_empty" : "c_off")) : (p.link != "DOWN" ? badge(p.link, "ok") : badge(t("c_down")));
 }
 
 function applyTheme() {
@@ -2435,6 +2440,7 @@ var CONF_CMDS = [
     /^ingress(\s+\d+[tua])+$/, /^ingress\s+[tua]$/,
     /^port\s+\d+\s+(10m|100m|1g|2g5|5g|10g|auto|on|off)(\s+(half|full))?$/,
     /^port\s+\d+\s+name(\s+\S+)?$/,
+    /^sfp\s+[1-9]\s+(auto|100m|1g|2g5|10g)$/,
     /^port\s+\d+\s+lldp\s+(permit|block)+$/,
     /^eee\s+(on|off)(\s+\d+)?(\s+(100m|1g|2g5))?$/,
     /^mirror(\s+\d+)(\s+\d+[tr]?)+$/, /^mirror\s+off$/,
@@ -2727,13 +2733,6 @@ function pollStatus() {
         var now = Date.now();
         if (!S.n) {
             S.n = s.length;
-            var slot = 0;
-            s.forEach(function(p) {
-                if (p.isSFP) {
-                    slot++;
-                    S.sfpSlot[p.port - 1] = slot;
-                }
-            });
             buildStrip();
         }
         if (S.prev) {
@@ -2835,7 +2834,7 @@ function updateStrip() {
         var up = p.enabled && p.link != "DOWN";
         el.classList.toggle("up", !!up);
         if (up) el.style.setProperty("--pc", "var(" + "--s" + p.link.replace(/\-[HF]D$/,"").replace("2.5G","2G5").toLowerCase() + ")");
-        lb.textContent = !p.enabled ? t("c_off") : (p.link != "DOWN" ? p.link : t("c_down"));
+        lb.textContent = !p.enabled ? t(p.isSFP ? "p_empty" : "c_off") : (p.link != "DOWN" ? p.link : t("c_down"));
     });
     if (S.tip != null) portTip(S.tip);
     if (S.detail != null) {
@@ -2884,7 +2883,7 @@ function portRows(p) {
         [t("c_type"), p.isSFP ? "SFP" : "RJ45"]
     ];
     if (p.name) rows.push([t("c_name"), p.name]);
-    rows.push([t("p_state"), !p.enabled ? t("p_disabled") : (p.link != "DOWN" ? t("p_up") + " " + p.link : t("c_down"))]);
+    rows.push([t("p_state"), !p.enabled ? t(p.isSFP ? "p_empty" : "p_disabled") : (p.link != "DOWN" ? t("p_up") + " " + p.link : t("c_down"))]);
     rows.push([t("st_txg"), BigInt(p.txG) + " " + t("p_pkts")]);
     rows.push([t("st_txb"), BigInt(p.txB) + " " + t("p_pkts")]);
     rows.push([t("st_rxg"), BigInt(p.rxG) + " " + t("p_pkts")]);
@@ -3029,6 +3028,9 @@ var SPEEDS = [
     ["10m full", "10M full"],
     ["10m half", "10M half"]
 ];
+// enum sfp_speeds in rtl837x_common.h. The CLI has no 5G SFP mode.
+var SFP_MODE = ["auto", "100m", "1g", "2g5", null, "10g"];
+var COPPER10 = [SPEEDS[0], ["10g", "10G"], ["5g", "5G"]].concat(SPEEDS.slice(1));
 var SFPRATES = [
     ["auto", "c_auto"],
     ["10g", "10G"],
@@ -3039,6 +3041,8 @@ var SFPRATES = [
 
 // Map adv strings to dropdown values for forced speed detection
 var SPEED_MAP = {
+    "10G": "10g",
+    "5G": "5g",
     "2.5G": "2g5",
     "1G": "1g",
     "100M-FD": "100m full",
@@ -3052,6 +3056,11 @@ function speedLabel(s) {
     return s.replace(" full", " " + t("c_full")).replace(" half", " " + t("c_half"));
 }
 
+function currentRate(p) {
+    if (p.isSFP) return SFP_MODE[p.sfpMode] || "auto";
+    return (p.adv && p.adv.length === 1 && SPEED_MAP[p.adv[0]]) || "auto";
+}
+
 function buildPorts() {
     var tb = $("ptable").tBodies[0];
     if (tb.rows.length || !S.n) return;
@@ -3061,14 +3070,16 @@ function buildPorts() {
             class: "in",
             id: "pspd" + i
         });
-        (p.isSFP ? SFPRATES : SPEEDS).forEach(function(o) {
+        (p.isSFP ? SFPRATES : (p.copper10G ? COPPER10 : SPEEDS)).forEach(function(o) {
             spd.appendChild(h("option", {
                 value: o[0],
                 text: speedLabel(o[1])
             }));
         });
+        spd.value = currentRate(p);
+        spd.addEventListener("change", function() { spd.dataset.edited = "1" });
         var tr = tb.insertRow();
-        tr.insertCell().textContent = p.port + (p.isSFP ? " (SFP)" : "");
+        tr.insertCell().textContent = p.port + (p.isSFP ? " (SFP)" : p.copper10G ? " (10G RJ45)" : "");
         tr.insertCell().appendChild(h("input", {
             class: "in",
             id: "pname" + i,
@@ -3082,15 +3093,17 @@ function buildPorts() {
         mc.id = "pmac" + i;
         mc.className = "mono";
         mc.textContent = "-";
-        tr.insertCell().appendChild(spd);
-        var sw = h("label", {
-            class: "switch"
-        }, [h("input", {
-            type: "checkbox",
-            id: "pen" + i
-        }), h("i")]);
-        sw.firstChild.checked = p.enabled;
-        tr.insertCell().appendChild(sw);
+        var rate = tr.insertCell(), ctrl = tr.insertCell();
+        if (p.fixed) rate.textContent = p.adv[0] || "—";
+        else rate.appendChild(spd);
+        // For SFP the enabled bit means module presence, not administrative state.
+        if (p.isSFP || p.fixed) ctrl.textContent = "—";
+        else {
+            var sw = h("input", { type: "checkbox", id: "pen" + i });
+            sw.checked = p.enabled;
+            sw.addEventListener("change", function() { sw.dataset.edited = "1" });
+            ctrl.appendChild(h("label", { class: "switch" }, [sw, h("i")]));
+        }
         tr.insertCell().appendChild(h("input", {
             class: "in sm",
             id: "pmtu" + i,
@@ -3118,9 +3131,9 @@ function portsStatus() {
         var mc = $("pmac" + i);
         if (mc) mc.textContent = parseInt(p.macs, 16) & 0x1fff;
         if (el) el.innerHTML = linkBadge(p);
-        var sel = $("pspd" + i),
-            v = p.isSFP ? 0 : (p.adv && p.adv.length === 1 ? SPEED_MAP[p.adv[0]] : "auto");
-        if (sel && v && document.activeElement !== sel) sel.value = v;
+        var sel = $("pspd" + i), sw = $("pen" + i);
+        if (sel && !sel.dataset.edited && document.activeElement !== sel) sel.value = currentRate(p);
+        if (sw && !sw.dataset.edited) sw.checked = p.enabled;
     });
 }
 
@@ -3128,8 +3141,8 @@ function applyPort(i) {
     var p = S.ports[i],
         cmds = [];
     var name = $("pname" + i).value.trim();
-    var en = $("pen" + i).checked;
-    var spd = $("pspd" + i).value;
+    var sw = $("pen" + i), select = $("pspd" + i);
+    var en = sw && sw.checked, spd = select && select.value;
     var mtu = parseInt($("pmtu" + i).value, 10);
     var oldName = p.name || "";
     if (name !== oldName) {
@@ -3139,11 +3152,13 @@ function applyPort(i) {
         }
         cmds.push("port " + p.port + " name" + (name ? " " + name : ""));
     }
-    if (!en) cmds.push("port " + p.port + " off");
-    else if (p.isSFP) {
-        if (!p.enabled) cmds.push("port " + p.port + " on");
-        cmds.push("sfp " + S.sfpSlot[i] + " " + spd);
-    } else cmds.push("port " + p.port + " " + spd);
+    // A rename or MTU edit must not restart negotiation on an uplink.
+    var rateChanged = select && select.dataset.edited && spd !== currentRate(p);
+    if (p.isSFP) {
+        if (rateChanged) cmds.push("sfp " + p.port + " " + spd);
+    } else if (sw && (sw.dataset.edited && en !== p.enabled || en && rateChanged)) {
+        cmds.push("port " + p.port + " " + (en ? spd : "off"));
+    }
     if (mtu && mtu !== S.mtu[i]) {
         if (mtu < 64 || mtu > 16383) {
             toast(t("pt_mtu_err"), "err");
@@ -3151,7 +3166,16 @@ function applyPort(i) {
         }
         cmds.push("mtu " + p.port + " " + mtu);
     }
-    postCmds(cmds).catch(function() {});
+    function applied() {
+        if (select && select.value === spd) delete select.dataset.edited;
+        if (sw && sw.checked === en) delete sw.dataset.edited;
+    }
+    if (!cmds.length) { applied(); return; }
+    postCmds(cmds).then(function() {
+        applied();
+        S.mtu[i] = mtu || S.mtu[i];
+        return pollStatus();
+    }).catch(function() {});
 }
 tabHooks.ports = {
     enter: function() {
@@ -5124,7 +5148,7 @@ var CONF_OVERWRITE = [
     /^vlan\s+\d{1,4}\s+mgmt$/, /^vlan\s+\d{1,4}(?!\s+mgmt\b)/,
     /^pvid\s+\d{1,2}\b/,
     /^port\s+\d{1,2}(?!\s+(name|lldp)\b)/, /^port\s+\d{1,2}\s+name\b/,
-    /^mirror\b/,
+    /^sfp\s+[1-9]\b/, /^mirror\b/,
     /^lag\s+\d\b/, /^laghash\s+\d\b/, /^isolate\s+\d{1,2}\b/,
     /^stp\s+(prio|hello|maxage|fwd|txhold|version|pathcost|bpdu)\b/,
     /^stp\s+(port\s+\d{1,2}|lag\s+[1-4])\s+(edge|cost|prio|guard|filter|p2p)\b/,
