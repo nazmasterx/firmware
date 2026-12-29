@@ -243,6 +243,10 @@ var LANG = {
         lag_nohash: "Choose at least one hash field before applying a group.",
         lag_note: "A LAG needs at least one member to be saved in the startup config; applying an empty group clears it.",
         lacp_heading: "LACP (802.3ad)",
+        lag_check: "Check members",
+        lag_match: "No differences found in the available settings.",
+        lag_warning: "Member settings differ. Apply anyway?",
+        lag_retry: "Could not verify the selected ports. Check the selection and retry.",
         lag_mode: "Mode",
         lag_static: "Static",
         lacp_neg: "negotiating",
@@ -4489,7 +4493,15 @@ function buildLag() {
                 lagApply(g)
             }
         }));
-        card.addEventListener("change", function() { card.dataset.dirty = "1" });
+        card.appendChild(h("button", { class: "ctl", id: "lgCheck" + g,
+            text: t("lag_check"), onclick: function() { lagApply(g, true) }
+        }));
+        card.appendChild(h("p", { id: "lgReport" + g, class: "small", role: "status",
+            style: "white-space:pre-line;margin-top:6px" }));
+        card.addEventListener("change", function() {
+            card.dataset.dirty = "1";
+            $("lgReport" + g).textContent = "";
+        });
         w.appendChild(card);
     })(g);
 }
@@ -4535,7 +4547,56 @@ function lagLoad() {
     });
 }
 
-function lagApply(g) {
+function lagDifferences(d) {
+    var rows = byPort(d.ports), lines = [];
+    function compare(list, key, label) {
+        if (new Set(list.map(function(p) { return p[key] })).size > 1)
+            lines.push(label + " · " + list.map(function(p) {
+                return t("c_port") + " " + p.port + " = " + p[key];
+            }).join(", "));
+    }
+    compare(rows, "pvid", "PVID");
+    if (d.vid) compare(rows, "tag", "VLAN " + d.vid + " (U/T/–)");
+    compare(rows, "mode", "Ingress");
+    compare(rows, "filter", "VLAN filter");
+    compare(rows, "allow", "Isolation");
+    var live = rows.filter(function(p) { return p.link && p.link !== "DOWN" });
+    compare(live, "link", t("c_link"));
+    compare(live.filter(function(p) { return typeof p.full === "boolean" }), "full", "Full duplex");
+    return lines.join("\n");
+}
+
+function lagApply(g, inspect) {
+    function selection() {
+        var mask = 0;
+        for (var p = 1; p <= S.n; p++)
+            if ($("lg" + g + "p" + p).checked) mask |= 1 << (p - 1);
+        return mask;
+    }
+    var mask = selection(), report = $("lgReport" + g);
+    if (!(mask & (mask - 1))) {
+        if (inspect) report.textContent = t("lag_retry");
+        else lagSubmit(g);
+        return;
+    }
+    function apply() {
+        if (mask === selection()) lagSubmit(g);
+        else report.textContent = t("lag_retry");
+    }
+    getJSON("/lagcheck.json?mask=" + mask).then(function(d) {
+        if (selection() !== mask || d.ports.reduce(function(m, p) {
+            return m | (1 << (p.port - 1));
+        }, 0) !== mask) throw new Error();
+        var diff = lagDifferences(d);
+        report.textContent = diff || t("lag_match");
+        report.style.color = diff ? "var(--warn)" : "";
+        if (inspect) return;
+        if (diff) confirmModal(t("lag_warning"), diff, apply);
+        else apply();
+    }).catch(function() { report.textContent = t("lag_retry") });
+}
+
+function lagSubmit(g) {
     var lacp = $("lgm" + g).value === "lacp",
         cmd = "lag " + g + (lacp ? " lacp" : ""),
         n = 0,

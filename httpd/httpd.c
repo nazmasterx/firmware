@@ -1015,6 +1015,13 @@ newdata:
 			dbg_string("Not file entry\n");
 			if (!strcmp(q, "/ports.json")) {
 				send_ports();
+			} else if (!strcmp(q, "/lagcheck.json")) {
+				__xdata uint8_t *args = q + sizeof("/lagcheck.json");
+				if (!strstart(args, "mask=") || parse_short(args + 5)
+				    || !short_parsed || short_parsed > 511)
+					send_bad_request();
+				else
+					send_lag_check(short_parsed);
 			} else if (!strcmp(q, "/traffic.json")) {
 				send_traffic();
 			} else if (!strcmp(q, "/information.json")) {

@@ -95,6 +95,27 @@ static void t_vlan(void)
 	CHECK(balanced(), "valid JSON");
 }
 
+static void t_lag_check(void)
+{
+	printf("[test] LAG policy uses physical port masks and full VLAN range\n");
+	hw_reset(); out_reset();
+	make_vlan(1, 0x7, 0);
+	make_vlan(4094, 0x6, 0x4);
+	port_pvid_set(1, 22);
+	port_pvid_set(2, 1);
+	send_lag_check(0x6);
+	CHECK(balanced() && count("\"port\":") == 2 && has("\"vid\":4094"), "last VID, selected ports only");
+	CHECK(has("\"port\":2,\"pvid\":22") && has("\"port\":3,\"pvid\":1"), "different PVIDs");
+	CHECK(has("\"tag\":\"T\"") && has("\"tag\":\"U\""), "tagged vs untagged");
+	make_vlan(22, 0x2, 0);
+	send_lag_check(0x6);
+	CHECK(has("\"vid\":22") && has("\"tag\":\"-\""), "first difference includes nonmember");
+	make_vlan(22, 0x6, 0);
+	make_vlan(4094, 0x6, 0x6);
+	send_lag_check(0x6);
+	CHECK(has("\"vid\":0") && balanced(), "matching memberships");
+}
+
 static void t_vlanlist(void)
 {
 	printf("[test] /vlanlist.json lists the VLANs that exist\n");
@@ -289,6 +310,7 @@ int main(void)
 {
 	printf("== httpd/page_impl.c JSON tests ==\n");
 	t_vlan();
+	t_lag_check();
 	t_vlanlist();
 	t_l2();
 	t_l2_page();

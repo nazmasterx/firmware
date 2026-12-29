@@ -18,6 +18,7 @@
 #include "machine.h"
 #include "rtl837x_stp.h"
 #include "rtl837x_lacp.h"
+#include "rtl837x_lldp.h"
 #include "page_impl.h"
 #include "syslog.h"
 #include "dhcp.h"
@@ -1040,6 +1041,69 @@ void send_ports(void)
 	char_to_html(']');
 }
 
+
+/* A proposed group has no LAG number yet. Convert front-panel bits to
+ * logical ports once, then inspect the full VLAN table, including VIDs
+ * beyond the bounded /vlanlist.json response. Report the first difference. */
+void send_lag_check(uint16_t mask)
+{
+	__xdata uint16_t group = 0, members = 0, untag = 0, vid, allow, phy;
+	__xdata uint8_t i, first = 1;
+	for (i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++)
+		if (mask & PORT_BIT(machine.log_to_phys_port[i] - 1))
+			group |= PORT_BIT(i);
+
+	for (vid = 1; vid < 4095; vid++) {
+		vlan_get(vid);
+		if (!(sfr_data[0] & 2))
+			continue;
+		members = (((uint16_t)sfr_data[2] << 8) | sfr_data[3]) & group;
+		untag = (((uint16_t)sfr_data[1] << 6) | (sfr_data[2] >> 2)) & members;
+		if ((members && members != group) || (untag && untag != group))
+			break;
+	}
+	if (vid == 4095)
+		vid = members = untag = 0;
+
+	slen = strtox(outbuf, HTTP_RESPONSE_JSON);
+	str_code_to_html("{" JSONQUOTE("vid") ":");
+	itoa16_html(vid);
+	str_code_to_html("," JSONQUOTE("ports") ":[");
+	for (i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
+		if (!(group & PORT_BIT(i)))
+			continue;
+		if (!first)
+			char_to_html(',');
+		first = 0;
+		str_code_to_html("{" JSONQUOTE("port") ":");
+		itoa_html(machine.log_to_phys_port[i]);
+		str_code_to_html("," JSONQUOTE("pvid") ":");
+		itoa16_html(port_pvid_get(i));
+		str_code_to_html("," JSONQUOTE("mode") ":");
+		itoa_html(port_ingress_filter_get(i));
+		str_code_to_html("," JSONQUOTE("filter") ":");
+		bool_to_json(port_ingress_vlan_filter_get(i));
+		/* Compare reachability outside the group, including the CPU. */
+		allow = port_isolation_get(i) & ~group & 0x3ff;
+		str_code_to_html("," JSONQUOTE("allow") ":");
+		itoa16_html(allow);
+		str_code_to_html("," JSONQUOTE("tag") ":\"");
+		char_to_html(!(members & PORT_BIT(i)) ? '-' : (untag & PORT_BIT(i)) ? 'U' : 'T');
+		str_code_to_html("\"," JSONQUOTE("link") ":\"");
+		linkspeed_to_json(i);
+		char_to_html('"');
+		if (port_to_sds_usage(i) != SDS_SFP) {
+			phy_read(i, PHY_MMD31, PHY_MMD31_PHYSR);
+			phy = SFR_DATA_U16;
+			if (PHYSR_SPEED(phy) <= PHYSR_SPEED_1000M) {
+				str_code_to_html("," JSONQUOTE("full") ":");
+				bool_to_json((phy & PHYSR_FULL_DUPLEX) != 0);
+			}
+		}
+		char_to_html('}');
+	}
+	str_code_to_html("]}");
+}
 
 void send_traffic(void)
 {
