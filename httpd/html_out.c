@@ -45,7 +45,14 @@ void itoa_html(uint8_t v)
 
 void str_code_to_html(__code const char *s)
 {
-	while (*s) char_to_html(*s++);
+	/* Keep the destination in registers while copying this fragment.
+	 * slen is shared across formatters. Commit the cursor once, without
+	 * writing a trailing NUL over the next byte of the output buffer. */
+	__xdata uint8_t *dst = outbuf + slen;
+	uint8_t c;
+	while ((c = *s++) != 0)
+		*dst++ = c;
+	slen = dst - outbuf;
 }
 
 void json_add_array_string_item(__code const char *item) {
