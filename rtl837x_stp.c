@@ -1118,6 +1118,10 @@ void stp_lag_map(void) __banked
 					 | (uint16_t)1 << (STP_LAG_BASE + stp_lag);
 			stp_lag_mask[stp_lag] = stp_ss_mask;
 		}
+		/* An emptied group still needs the reset above. All ports
+		 * already map to themselves until a populated group claims them. */
+		if (!stp_ss_mask)
+			continue;
 		for (stp_ss_i = 0; stp_ss_i < STP_PORTS; stp_ss_i++)
 			if ((stp_ss_mask >> stp_ss_i) & 1)
 				stp_ent_of[stp_ss_i] = STP_LAG_BASE + stp_lag;
