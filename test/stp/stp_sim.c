@@ -2330,6 +2330,42 @@ static void scen_tc_count_real_only(void)
 	check(stp_tc_count == tc, "and the trip is not counted as a topology change");
 }
 
+static void scen_timer_membership(void)
+{
+	struct sim_bpdu a = root_on(1), b = root_on(2);
+
+	printf("Timer ownership follows trunk changes and competing proposals\n");
+	reset_all();
+	links_set(0x1ff);
+	secs(1);
+	a.flags = b.flags = 0x3e;
+	b.root_cost = 100000;
+	bpdu_in(&a);
+	bpdu_in(&b);
+	tick(1);
+	check(stp_root_port == 1 && port_state(2) == 1,
+	      "the second proposal cannot forward an alternate path");
+
+	for (unsigned lag = 0; lag < STP_LAG_COUNT; lag++) {
+		sim_lag[lag] = (1 << 1) | (1 << 8);
+		secs(1);
+		check(port_state(1) == 1 && port_state(8) == 1,
+		      "members discard together after remapping");
+		uint16_t age = stp_bpdu_age[STP_LAG_BASE + lag];
+		uint16_t member = stp_bpdu_age[8];
+		tick(1);
+		check(stp_bpdu_age[STP_LAG_BASE + lag] == age + 1 && stp_bpdu_age[8] == member,
+		      "only the aggregate timer runs");
+		sim_lag[lag] = 0;
+		secs(1);
+		age = stp_bpdu_age[STP_LAG_BASE + lag];
+		member = stp_bpdu_age[8];
+		tick(1);
+		check(stp_bpdu_age[STP_LAG_BASE + lag] == age && stp_bpdu_age[8] == member + 1,
+		      "removing the group restores physical timers");
+	}
+}
+
 static void scen_lag(void)
 {
 	struct sim_bpdu before;
@@ -2726,6 +2762,7 @@ int main(int argc, char **argv)
 	scen_bpdu_handling();
 	scen_last_tc();
 	scen_tc_count_real_only();
+	scen_timer_membership();
 	scen_lag();
 	scen_tc_needs_forwarding();
 	scen_root_port_needs_link();
