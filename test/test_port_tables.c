@@ -70,6 +70,45 @@ static void t_vlan_rtl8372(void)
 	machine_detected.isRTL8373 = 1;
 }
 
+/* One packed field per MAC, including MAC9. Count actual bus operations
+ * separately from reads made by this fixture to verify the result. */
+static void t_ingress(void)
+{
+	static const uint32_t words[] = { 0, UINT32_MAX, 0x5aa5055a, 0xa55afaa5 };
+	unsigned bad = 0, extra = 0, cases = 0;
+	unsigned long reads = 0, writes = 0;
+	hw_reset();
+	for (unsigned p = 0; p <= CPU_LOGICAL_PORT; p++) {
+		unsigned shift = p * 2;
+		for (unsigned k = 0; k < sizeof(words) / sizeof(words[0]); k++) {
+			uint32_t other = words[k] & ~(3u << shift);
+			for (unsigned from = 0; from < 4; from++) {
+				for (unsigned to = 0; to < VLAN_INVALID; to++) {
+					hw_reg_set(RTL837x_REG_INGRESS, other | (from << shift));
+					unsigned long r = hw_reads, w = hw_writes;
+					bool ok = port_ingress_filter(p, to);
+					reads += hw_reads - r;
+					writes += hw_writes - w;
+					if (hw_reads - r != 1u + (from != to) || hw_writes - w != (unsigned)(from != to))
+						extra++;
+					if (!ok || hw_reg_get(RTL837x_REG_INGRESS) != (other | (to << shift)) ||
+					    port_ingress_filter_get(p) != to)
+						bad++;
+					cases++;
+				}
+			}
+		}
+	}
+	printf("[test] ingress: %u cases, %lu register reads, %lu writes\n", cases, reads, writes);
+	CHECK(!bad, "every mode preserves adjacent MACs and reserved bits");
+	CHECK(!extra, "changed fields use one verified write, unchanged fields use one read");
+	hw_reset();
+	CHECK(!port_ingress_filter(CPU_LOGICAL_PORT + 1, VLAN_ALL) &&
+	      !port_ingress_filter(0, VLAN_INVALID) && !port_ingress_filter(1, 255) &&
+	      port_ingress_filter_get(255) == VLAN_INVALID, "invalid ingress input is rejected");
+	CHECK(!hw_reads && !hw_writes, "invalid ingress input never touches the bus");
+}
+
 static void t_pvid(void)
 {
 	printf("[test] PVID: two ports share one register\n");
@@ -179,6 +218,7 @@ int main(void)
 	printf("== rtl837x_port.c table tests ==\n");
 	t_vlan_roundtrip();
 	t_vlan_rtl8372();
+	t_ingress();
 	t_pvid();
 	t_l2mc();
 	t_static_mgmt();

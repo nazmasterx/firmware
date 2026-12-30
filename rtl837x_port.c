@@ -63,31 +63,26 @@ bool port_ingress_filter(__xdata uint8_t port, __xdata vlan_ingress_mode_t type)
 		return false;
 	}
 
-	if (type & 0x1) {
-		reg_bit_set(RTL837x_REG_INGRESS, port << 1);
-	} else {
-		reg_bit_clear(RTL837x_REG_INGRESS, port << 1);
-	}
-	if (type & 0x2) {
-		reg_bit_set(RTL837x_REG_INGRESS, (port << 1) + 1);
-	} else {
-		reg_bit_clear(RTL837x_REG_INGRESS, (port << 1) + 1);
-	}
-	return true;
+	/* Both bits form one field. Changing them separately between
+	 * tagged and untagged can briefly select allow-all or mode 3. */
+	uint8_t index = 3 - (port >> 2);
+	uint8_t shift = (port & 3) << 1;
+	reg_read_m(RTL837x_REG_INGRESS);
+	uint8_t next = (sfr_data[index] & ~(3u << shift)) | (type << shift);
+	if (next == sfr_data[index])
+		return true;
+
+	sfr_data[index] = next;
+	reg_write_m(RTL837x_REG_INGRESS);
+	return port_ingress_filter_get(port) == type;
 }
 
 vlan_ingress_mode_t port_ingress_filter_get(__xdata uint8_t port) __banked
 {
+	if (port > CPU_LOGICAL_PORT)
+		return VLAN_INVALID;
 	reg_read_m(RTL837x_REG_INGRESS);
-    if (port > 9) {
-        return VLAN_INVALID;
-    }
-
-	// Each port is represented by 2 bits in the ingress register, starting from bit 0 for port 0
-	const uint8_t sfr_index = 3 - (port / 4);
-    const uint8_t shift = (port % 4) << 1;
-	
-    return (vlan_ingress_mode_t)((sfr_data[sfr_index] >> shift) & 0x03);
+	return (sfr_data[3 - (port >> 2)] >> ((port & 3) << 1)) & 3;
 }
 
 
