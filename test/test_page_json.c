@@ -272,8 +272,34 @@ static void t_status_macs(void)
 	CHECK(balanced(), "valid JSON");
 }
 
+extern void sfr_data_to_html(void);
+
+static void t_hex_words(void)
+{
+	char expected[9];
+	unsigned bad = 0;
+	for (unsigned i = 0; i < 65536; i++) {
+		const uint32_t words[] = {i, i << 8, i << 16, i * 0x9e3779b9u};
+		for (unsigned k = 0; k < 4; k++) {
+			uint32_t v = words[k];
+			for (unsigned j = 0; j < 4; j++)
+				sfr_data[j] = v >> (24 - 8*j);
+			snprintf(expected, sizeof expected, "%x", (unsigned)v);
+			slen = 1;
+			memset(outbuf, 0x5a, 10);
+			sfr_data_to_html();
+			if (slen != 1 + strlen(expected) || outbuf[0] != 0x5a ||
+			    outbuf[slen] != 0x5a || memcmp(outbuf+1, expected, slen-1))
+				bad++;
+		}
+	}
+	CHECK(!bad, "262144 register words match lowercase hex, length and both sentinels");
+	out_reset();
+}
+
 static void t_status_counters(void)
 {
+	t_hex_words();
 	printf("[test] /status.json prints 64-bit packet counters in full\n");
 	hw_reset(); out_reset();
 	hw_counter_set(0, STAT_COUNTER_TX_PKTS, 0x100000005ULL);
