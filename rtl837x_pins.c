@@ -119,36 +119,46 @@ void gpio_output_setup(uint8_t pin, __xdata bool initial_val) __banked {
 }
 
 
-/*
- * Read up to 16 consecutive registers of the EEPROM via I2C into sfp_buf
- */
+/* An earlier command may still own the controller after a timeout.
+ * Bound the number of I2C status reads both before and after dispatch. */
+static bool sfp_i2c_idle(void)
+{
+	uint16_t polls = 4096;
+	do {
+		reg_read(RTL837X_REG_I2C_CTRL);
+		if (!(SFR_DATA_0 & 1))
+			return true;
+	} while (--polls);
+	return false;
+}
+
+/* Bit 7 selects the device. A block must fit within its 128-byte window. */
 bool sfp_read_block(uint8_t slot, uint8_t reg, uint8_t len) __banked __reentrant
 {
 	uint8_t dev;
 	uint8_t val;
 
-	len--;
-	if (len > 15)
+	if (slot > 1 || machine.sds_settings[slot].usage != SDS_SFP
+	    || !len || len > sizeof sfp_buf || (reg & 0x7f) + len > 128)
 		return false;
 
 	dev = (reg & 0x80) ? 0x51 : 0x50;	// 0x51 holds the diagnostics, 0x50 the module data
 	reg &= 0x7f;
 
+	if (!sfp_i2c_idle())
+		return false;
 	REG_WRITE(RTL837X_REG_I2C_IN, 0, 0, 0, reg);
 
 	REG_WRITE(RTL837X_REG_I2C_CTRL, 0x00,
-		  0x1 << (I2C_MEM_ADDR_WIDTH - 16) | len,
+		  0x1 << (I2C_MEM_ADDR_WIDTH - 16) | (len - 1),
 		  (dev >> 5) | machine.sds_settings[slot].sds_settings_t.sfp.i2c,
 		  ((dev << 3) & 0xff) | 0x1);
 
-	do {
-		reg_read(RTL837X_REG_I2C_CTRL);
-	} while (SFR_DATA_0 & 0x1);
-
-	if (SFR_DATA_0 & 0x2)
+	/* Only the completed command's failure bit applies to this read. */
+	if (!sfp_i2c_idle() || (SFR_DATA_0 & 2))
 		return false;
 
-	for (uint8_t i = 0; i <= len; i++) {
+	for (uint8_t i = 0; i < len; i++) {
 		switch (i & 0x3) {
 		case 0:
 			reg_read(RTL837X_REG_I2C_OUT + i);
