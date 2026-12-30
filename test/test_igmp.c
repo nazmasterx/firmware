@@ -49,7 +49,8 @@ void reg_bit_set(uint16_t reg, char bit) { if (reg == RTL837X_L2_CTRL && bit == 
 void reg_bit_clear(uint16_t reg, char bit) { if (reg == RTL837X_L2_CTRL && bit == L2_CTRL_LUT_IPMC_HASH) lut = 0; }
 
 static uint16_t pvid[16];
-uint16_t port_pvid_get(uint8_t port) { return pvid[port]; }
+static unsigned pvid_reads;
+uint16_t port_pvid_get(uint8_t port) { pvid_reads++; return pvid[port]; }
 
 static uint16_t vlan_members(uint16_t vid)
 {
@@ -74,7 +75,22 @@ int8_t vlan_get(uint16_t vid)
 
 bool stp_enabled;
 static uint8_t stp_state[16];
-uint8_t stp_port_state(uint8_t port) { return stp_state[port]; }
+static unsigned mstp_reads;
+uint8_t stp_port_state(uint8_t port) { mstp_reads++; return stp_state[port]; }
+
+void reg_read(uint16_t reg)
+{
+	uint32_t packed = 0;
+	if (reg != RTL837X_MSTP_STATES)
+		return;
+	mstp_reads++;
+	for (unsigned p = 0; p < 10; p++)
+		packed |= (uint32_t)stp_state[p] << (2 * p);
+	SFR_DATA_0 = packed;
+	SFR_DATA_8 = packed >> 8;
+	SFR_DATA_16 = packed >> 16;
+	SFR_DATA_24 = packed >> 24;
+}
 
 static uint16_t lag_members[4];
 static uint16_t link_up = 0x3ff;
@@ -211,6 +227,37 @@ static const uint8_t alias[4] = {0, 0, 0, 251};
 static const uint8_t unicast[4] = {10, 1, 2, 4};
 static const uint8_t mdns[4] = {224, 0, 0, 251};
 
+static void test_state_reads(void)
+{
+	struct wire_out *o = (struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE];
+
+	stp_enabled = true;
+	memset(stp_state, 3, sizeof(stp_state));
+	mstp_reads = pvid_reads = 0;
+	/* Cover every physical field, including byte boundaries. Change the
+	 * state between frames to catch accidental caching across packets. */
+	for (unsigned p = 0; p < 9; p++) {
+		for (unsigned state = 0; state < 4; state++) {
+			unsigned src = (p + 1) % 9;
+			uint16_t expected = PMASK_9 & ~PORT_BIT(src);
+			if (state != 3)
+				expected &= ~PORT_BIT(p);
+			stp_state[p] = state;
+			build_tagged(src, 20, all_hosts, IGMP_QUERY, none);
+			CHECK(igmp_packet_handler() && uip_len && o->rtl_tag.pmask == HTONS(expected),
+			      "STP gates only the selected physical port");
+		}
+	}
+	printf("36 tagged queries: %u MSTP, %u PVID reads\n", mstp_reads, pvid_reads);
+	CHECK(mstp_reads == 36 && !pvid_reads, "one STP snapshot per tagged query");
+	stp_enabled = false;
+	mstp_reads = pvid_reads = 0;
+	build_tagged(4, 0x6000, all_hosts, IGMP_QUERY, none);
+	CHECK(igmp_packet_handler() && uip_len && o->vlan_tag.vlan == HTONS(0x6014)
+	      && !mstp_reads && pvid_reads == 1, "priority tag keeps PCP and uses PVID with STP off");
+	igmp_enable();
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "-v"))
@@ -218,6 +265,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 16; i++)
 		pvid[i] = 1;
 	pvid[4] = 20;
+	test_state_reads();
 
 	build(8, all_hosts, 0x11, none);
 	CHECK(igmp_packet_handler() == 1, "query: handled");
