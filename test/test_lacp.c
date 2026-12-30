@@ -559,6 +559,22 @@ int main(int argc, char **argv)
 	lacp_lag_set(1, 0);
 	lacp_lag_set(1, 0);
 
+	/* Feed all four muxes together. Every subset of eight partners
+	 * takes a turn losing synchronisation while its peers stay live. */
+	int exact = 1;
+	lacp_init();
+	hw_links = 0xff;
+	for (unsigned lag = 0; lag < 4; lag++)
+		lacp_lag_set(lag, 3u << (2 * lag));
+	for (unsigned mask = 0; mask < 256; mask++) {
+		for (unsigned port = 0; port < 8; port++)
+			partner_frame(port, SYS_A, P_ACT | P_AGG | P_TO |
+				((mask & (1u << port)) ? P_SYNC : 0), 1);
+		for (unsigned lag = 0; lag < 4; lag++)
+			exact &= hw_members_lag[lag] == (mask & (3u << (2 * lag)));
+	}
+	CHECK(exact, "four groups retain independent member masks for all 256 sync patterns");
+
 	printf("\n%s (%d failure%s)\n", failures ? "SANDBOX: FAILURES" : "SANDBOX: ALL PASS",
 	       failures, failures == 1 ? "" : "s");
 	return failures ? 1 : 0;
