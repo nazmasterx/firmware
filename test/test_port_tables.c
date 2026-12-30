@@ -55,6 +55,41 @@ static void t_vlan_roundtrip(void)
 	CHECK(hw_vlan_word(0) == 0 && hw_vlan_word(4095) == 0, "VLAN 0 and 4095 cannot be deleted");
 }
 
+/* Two adjacent PVIDs share one register. Exercise every nonempty
+ * nine-port mask against a distinct high byte and two distinct VIDs. */
+static void t_pvid_pairs(void)
+{
+	unsigned bad = 0, extra = 0;
+	unsigned long writes = 0, reads = 0;
+	for (unsigned mask = 1; mask < 512; mask++) {
+		hw_reset();
+		hw_reg_set(RTL837X_TRK_MBR_CTRL_BASE, mask);
+		unsigned pair_count = 0;
+		for (unsigned p = 0; p < 10; p += 2) {
+			hw_reg_set(RTL837x_PVID_BASE_REG + 2*p, 0xa5abcdef);
+			pair_count += (mask >> p & 3) != 0;
+		}
+		unsigned port = 0;
+		while (!(mask & (1u << port))) port++;
+		unsigned vid = (mask & 1) ? 4094 : 0;
+		port_pvid_set(port, vid);
+		if (hw_writes != pair_count || hw_reads != 2 + pair_count) extra++;
+		port_pvid_set(port, vid);
+		if (hw_writes != pair_count || hw_reads != 4 + 2*pair_count) extra++;
+		reads += hw_reads;
+		writes += hw_writes;
+		for (unsigned p = 0; p < 10; p += 2) {
+			unsigned even = mask & (1u << p) ? vid : 0xdef;
+			unsigned odd = mask & (2u << p) ? vid : 0xabc;
+			if (hw_reg_get(RTL837x_PVID_BASE_REG + 2*p) !=
+			    (0xa5000000u | (odd << 12) | even)) bad++;
+		}
+	}
+	printf("[test] 511 PVID masks applied twice, %lu reads and %lu writes\n", reads, writes);
+	CHECK(!bad, "packed PVID updates preserve adjacent ports, CPU and high byte");
+	CHECK(!extra, "one read per pair and no repeat writes");
+}
+
 static void t_vlan_rtl8372(void)
 {
 	printf("[test] VLAN entry on an RTL8372: ports 0-2 are not there\n");
@@ -84,6 +119,7 @@ static void t_pvid(void)
 	port_pvid_set(2, 4001);
 	CHECK(port_pvid_get(3) == 7, "writing the even port leaves the odd one alone");
 	CHECK(port_pvid_get(8) == 0, "an untouched port reads 0");
+	t_pvid_pairs();
 }
 
 static void t_l2mc(void)

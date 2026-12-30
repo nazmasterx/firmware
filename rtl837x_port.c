@@ -91,25 +91,33 @@ vlan_ingress_mode_t port_ingress_filter_get(__xdata uint8_t port) __banked
 }
 
 
-/*
- * Define a Primary VLAN ID for a port 
-*/
-static void port_pvid_write(uint8_t port, __xdata uint16_t pvid)
+/* Two 12-bit PVIDs share a word. Prepare both members of a pair
+ * together without touching the high byte or an unrelated neighbour. */
+static bool pvid_merge(uint8_t mask, __xdata uint16_t vid)
 {
-	// r4e1c:00001001 R4e1c-000017d0 r6738:00000000 R6738-00000000 (no filtering)
-	uint16_t reg = RTL837x_PVID_BASE_REG + ((port >> 1) << 2);
-
-	reg_read_m(reg);
-	if (port & 0x1) {
-		REG_WRITE(reg, sfr_data[0], pvid >> 4, (sfr_data[2] & 0x0f) | (pvid << 4), sfr_data[3]);
-	} else {
-		REG_WRITE(reg, sfr_data[0], sfr_data[1], (sfr_data[2] & 0xf0) | (pvid >> 8), pvid);
+	uint8_t hi = sfr_data[1], mid = sfr_data[2], lo = sfr_data[3];
+	if (mask & 1) {
+		mid = (mid & 0xf0) | (vid >> 8);
+		lo = vid;
 	}
+	if (mask & 2) {
+		hi = vid >> 4;
+		mid = (mid & 0x0f) | (vid << 4);
+	}
+	if (hi == sfr_data[1] && mid == sfr_data[2] && lo == sfr_data[3])
+		return false;
+	sfr_data[1] = hi;
+	sfr_data[2] = mid;
+	sfr_data[3] = lo;
+	return true;
 }
 
 void trial_write_pvid(uint8_t port, __xdata uint16_t vid) __banked
 {
-	port_pvid_write(port, vid);
+	uint16_t reg = RTL837x_PVID_BASE_REG + ((port >> 1) << 2);
+	reg_read_m(reg);
+	if (pvid_merge((port & 1) ? 2 : 1, vid))
+		reg_write_m(reg);
 }
 
 void trial_write_vlan(uint16_t vid, __xdata uint8_t *word) __banked
@@ -122,16 +130,19 @@ void trial_write_vlan(uint16_t vid, __xdata uint8_t *word) __banked
 void port_pvid_set(uint8_t port, __xdata uint16_t pvid) __banked
 {
 	uint8_t lag = port_lag_of(port);
-
 	if (lag == PORT_LAG_NONE) {
-		port_pvid_write(port, pvid);
+		trial_write_pvid(port, pvid);
 		return;
 	}
 
-	uint16_t members = port_lag_members_get(lag);
-	for (uint8_t i = 0; i < 10; i++)
-		if ((members >> i) & 1)
-			port_pvid_write(i, pvid);
+	uint16_t members = port_lag_members_get(lag) & 0x3ff;
+	for (uint8_t i = 0; members; i++, members >>= 2) {
+		if (!(members & 3)) continue;
+		uint16_t reg = RTL837x_PVID_BASE_REG + (i << 2);
+		reg_read_m(reg);
+		if (pvid_merge(members & 3, pvid))
+			reg_write_m(reg);
+	}
 }
 
 uint16_t port_pvid_get(uint8_t port) __banked
