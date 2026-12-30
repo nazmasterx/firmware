@@ -356,6 +356,7 @@ int main(int argc, char **argv)
 
 	/* T15: a trapped LACPDU arrives without the VLAN tag a forwarded one
 	 * carries, so its body sits four bytes earlier. Both forms must parse. */
+	step(4); /* echo the current group, not the last group in T10 */
 	uint16_t rx_before = lacp_rx_count[0];
 	lacp_partner_state[0] = 0;		/* all three are written past the ethertype gate */
 	memset(lacp_partner_sys[0], 0, MAC_ADDR_LEN);
@@ -420,6 +421,15 @@ int main(int argc, char **argv)
 	lacp_lag_set(2, 0x0060);		/* ports 5,6: port 5 moves from group 2 to 3 */
 	int moved = lacp_lag_ports[1] == 0x0010 && lacp_port_lag[5] == 2
 		    && hw_members_lag[1] == 0x0010;
+	/* The in-flight reply still echoes our previous group key. */
+	partner_frame_trap(5, SYS_A, P_ACT|P_AGG|P_TO|P_SYNC, 1);
+	CHECK(!hw_members_lag[2] && hw_members_lag[1] == 0x0010
+	      && !(lacp_actor_state[5] & (P_COL|P_DIST)),
+	      "T18b a reply for the previous group cannot activate the new trunk");
+	step(4);
+	partner_frame(5, SYS_A, P_ACT|P_AGG|P_TO|P_SYNC, 1);
+	CHECK(hw_members_lag[2] == 0x0020 && hw_members_lag[1] == 0x0010,
+	      "T18c an echo of the new key enables the moved port independently");
 	lacp_lag_set(2, 0);
 	int no_orphan = lacp_port_lag[5] == LACP_LAG_NONE && lacp_lag_ports[1] == 0x0010;
 	lacp_lag_set(3, 0x0010);		/* the last port leaves group 2 as well */

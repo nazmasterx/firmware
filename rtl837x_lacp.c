@@ -258,6 +258,15 @@ void lacp_in(void) __banked
 		return;
 	if (lacp_sys_eq(LACP_I->actor.sys, uip_ethaddr.addr))
 		return;
+	/* A queued reply for a previous group can arrive after a move.
+	 * An explicit echo of our old key cannot establish or refresh
+	 * membership in the new group. Advertise our current key again. */
+	if ((LACP_I->actor.state & LACP_STATE_SYNC)
+	    && HTONS(LACP_I->partner.key) != (uint16_t)(lag + 1)
+	    && lacp_sys_eq(LACP_I->partner.sys, uip_ethaddr.addr)) {
+		lacp_ntt[port] = 1;
+		return;
+	}
 
 
 #ifdef DEBUG
