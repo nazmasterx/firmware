@@ -108,13 +108,14 @@ int main(int argc, char **argv)
 	int nbanks = (filesize - BANK0_SIZE) / BANK_STRIDE;
 	printf("Input file contains %d banks\n", nbanks+1);
 
-	/* Verify the size of banks in input file:
+	/* Check for nonzero bytes in the gaps between input banks.
+	 * The two-byte size header shifts bank 0 forward. Input bytes
+	 * 0x3ffe and 0x3fff would be overwritten by bank 1 and must be zero.
+	 * Packed and input ranges (exclusive ends):
 	 * Bank 0: 0x00002 - 0x04000 <- 0x00000 - 0x03ffe
 	 * Bank 1: 0x04000 - 0x10000 <- 0x14000 - 0x20000
-	 * Bank 2: 0x10000 - 0x1c000 <- 0x24000 - 0x33000
+	 * Bank 2: 0x10000 - 0x1c000 <- 0x24000 - 0x30000
 	 * [...]
-	 * by verifying whether other than 0-bytes are found in the input
-	 * file after these ranges.
 	 */
 	size_t  bytes_read = fread(buffer, 1, filesize, inptr);
 	if (bytes_read != filesize) {
@@ -125,16 +126,18 @@ int main(int argc, char **argv)
 			printf("Expected LJMP at offset 0.\n");
 			return 5;
 	}
-	for (int b = BANK0_SIZE - OFFSET; b < BANK_STRIDE + BANK0_SIZE; b ++) {
+	for (size_t b = BANK0_SIZE - OFFSET; b < filesize && b < BANK_STRIDE + BANK0_SIZE; b++) {
 		if (buffer[b]) {
-			printf("Error: Bank 0: code segment too large at 0x%x!\n", b);
+			printf("Error: Bank 0: code segment too large at 0x%zx!\n", b);
 			return 5;
 		}
 	}
 	for (int bank = 1; bank <= nbanks; bank++) {
-		for (int b = (bank + 1) * BANK_STRIDE; b < (bank + 1) * BANK_STRIDE + BANK0_SIZE; b ++) {
+		/* The final bank may end exactly at the input buffer boundary. */
+		size_t gap = (bank + 1) * BANK_STRIDE;
+		for (size_t b = gap; b < filesize && b < gap + BANK0_SIZE; b++) {
 			if (buffer[b]) {
-				printf("Error: Bank %d: code segment too large at 0x%x!\n", bank, b);
+				printf("Error: Bank %d: code segment too large at 0x%zx!\n", bank, b);
 				return 5;
 			}
 		}

@@ -52,7 +52,7 @@ imagebuilder: $(BUILDDIR)/imagebuilder
 	python3 test_imagebuilder.py $<
 
 $(BUILDDIR)/imagebuilder: $(SRCROOT)/tools/imagebuilder.c | $(BUILDDIR)
-	$(CC) -Wall -o $@ $<
+	$(CC) -Wall -fsanitize=undefined -fno-sanitize-recover=undefined -o $@ $<
 
 stp:
 	$(MAKE) -C stp
