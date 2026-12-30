@@ -1016,9 +1016,22 @@ void port_l2_static_mgmt(__xdata uint8_t *mac, __xdata uint16_t vlan, __xdata bo
 	l2_mgmt_entry_fill(mac, vlan);
 	l2_mgmt_tbl_prepare();
 	if (remove_entry) {
+		/* A skipped lookup can leave a previous hit and its slot in
+		 * the result registers. Repeat the read-only lookup before an
+		 * indexed deletion, then verify the returned IVL key. */
+		REG_WRITE(RTL837X_TBL_CTRL, 0x00, 0x00, TBL_L2_UNICAST, TBL_EXECUTE);
+		wait_table_ready();
 		// a search miss returns index 0, not a slot
 		REG_WRITE(RTL837X_TBL_CTRL, 0x00, 0x00, TBL_L2_UNICAST, TBL_EXECUTE);
 		wait_table_ready();
+		reg_read_m(RTL837x_L2_DATA_OUT_B);
+		if ((sfr_data[0] & 0x3f) != (0x20 | (vlan >> 8)) ||
+		    sfr_data[1] != (uint8_t)vlan || sfr_data[2] != mac[0] || sfr_data[3] != mac[1])
+			return;
+		reg_read_m(RTL837x_L2_DATA_OUT_A);
+		if (sfr_data[0] != mac[2] || sfr_data[1] != mac[3] ||
+		    sfr_data[2] != mac[4] || sfr_data[3] != mac[5])
+			return;
 		reg_read_m(RTL837x_TBL_DATA_0);
 		if (!(sfr_data[2] & 0x10))
 			return;
