@@ -159,6 +159,17 @@ void setup_sfp_gpio(void) __banked
 
 
 
+/* The dashboard can sample a slot during wake-up or after a failed
+ * probe. Never carry another module's identity or DDM capabilities. */
+static void sfp_clear_info(uint8_t slot)
+{
+	sfp_module_vendor[slot][0] = NUL;
+	sfp_module_model[slot][0] = NUL;
+	sfp_module_serial[slot][0] = NUL;
+	sfp_options[slot] = 0;
+	sfp_quirks[slot] = 0;
+}
+
 static bool sfp_module_read(uint8_t sfp)
 {
 	uint8_t rate;
@@ -191,6 +202,9 @@ static bool sfp_module_read(uint8_t sfp)
 		return false;
 
 	sfp_apply_quirks(sfp);
+	/* Removal can race the multi-transaction EEPROM probe. */
+	if (gpio_pin_test(machine.sds_settings[sfp].sds_settings_t.sfp.pin_detect))
+		return false;
 	sds_pcs_config(sfp, sfp_rate_to_sds_config(rate), true);
 
 	return true;
@@ -207,6 +221,7 @@ void handle_sfp(void) __banked
 
 		if (!gpio_pin_test(machine.sds_settings[sds].sds_settings_t.sfp.pin_detect)) {
 			if (sfp_pins_last & (0x1 << (sds << 2))) {
+				sfp_clear_info(sds);
 				sfp_pins_last &= ~(0x01 << (sds << 2));
 				print_string("\n<MODULE INSERTED>  port: "); print_phys_port(port); write_char('\n');
 				timer_set(&sfp_wake[sds], SFP_WAKE_TICKS);
@@ -214,14 +229,17 @@ void handle_sfp(void) __banked
 			} else if (sfp_wake_pending[sds] && timer_expired(&sfp_wake[sds])) {
 				sfp_wake_pending[sds] = 0;
 				if (!sfp_module_read(sds)) {
-					print_string("SFP: an I2C read failed, retrying on the next poll\n");
+					sfp_clear_info(sds);
+					print_string("SFP: probe incomplete, checking presence on the next poll\n");
 					sfp_pins_last |= 0x01 << (sds << 2);
 				}
 			}
 		} else {
 			if (!(sfp_pins_last & (0x1 << (sds << 2)))) {
-				sfp_pins_last |= 0x01 << (sds << 2);
+				/* Publish absence only after retiring the previous module. */
 				sfp_wake_pending[sds] = 0;
+				sfp_clear_info(sds);
+				sfp_pins_last |= 0x01 << (sds << 2);
 				print_string("\n<MODULE REMOVED>  port: "); print_phys_port(port); write_char('\n');
 				sds_pcs_config(sds, SDS_OFF, false);
 			}
