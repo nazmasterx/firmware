@@ -211,6 +211,41 @@ static const uint8_t alias[4] = {0, 0, 0, 251};
 static const uint8_t unicast[4] = {10, 1, 2, 4};
 static const uint8_t mdns[4] = {224, 0, 0, 251};
 
+static void test_router_union(void)
+{
+	struct wire_out *out = (struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE];
+
+	igmp_enable();
+	build_tagged(4, 100, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len && out->rtl_tag.pmask == HTONS(PMASK_9 & ~PORT_BIT(4))
+	      && !lut, "empty cache floods only to eligible ports");
+
+	/* Fill all slots in reverse allocation order. Evict first a unique
+	 * port and then a port that is also used by the remaining VLANs. */
+	for (unsigned vid = 100; vid < 118; vid++) {
+		build_tagged(vid == 115 ? 6 : vid < 115 ? 7 : 8, vid, all_hosts, IGMP_QUERY, none);
+		CHECK(igmp_packet_handler() && uip_len && lut, "learn each querier");
+		if (vid < 116)
+			continue;
+		lm_act = 1;
+		build_tagged(4, vid, grp, IGMP_V2_REPORT, grp);
+		CHECK(igmp_packet_handler() && uip_len && out->rtl_tag.pmask == HTONS(PORT_BIT(8))
+		      && lm_act == 1, "no stale union or spurious policy rewrite after eviction");
+		lm_act = LOOKUP_MISS_DROP_9;
+	}
+	link_up &= ~PORT_BIT(8);
+	build_tagged(4, 117, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len && lut &&
+	      out->rtl_tag.pmask == HTONS(PMASK_9 & ~(PORT_BIT(4) | PORT_BIT(8))),
+	      "a shared querier on another VLAN preserves the lookup policy");
+	link_up &= ~PORT_BIT(7);
+	build_tagged(4, 100, grp, IGMP_V2_REPORT, grp);
+	CHECK(igmp_packet_handler() && uip_len && !lut && lm_act == LOOKUP_MISS_FLOOD,
+	      "the final shared querier clears the lookup policy");
+	link_up = 0x3ff;
+	igmp_enable();
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "-v"))
@@ -579,6 +614,8 @@ int main(int argc, char **argv)
 	CHECK(igmp_packet_handler() && uip_len &&
 	      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(7)),
 	      "the latest VID retains its router after cache wrap");
+
+	test_router_union();
 
 	if (fails) {
 		printf("test_igmp: %d FAILED\n", fails);
