@@ -97,14 +97,6 @@ __xdata uint8_t cmd_history[CMD_HISTORY_SIZE];
 __xdata uint16_t cmd_history_ptr;
 __xdata uint16_t cmd_history_revision = 0;
 
-/* A short-lived save preview needs to notice writes even if the ring
- * returns to the same position. Keep the token in parse_short's range. */
-static void history_changed(void)
-{
-	if (++cmd_history_revision > 65000)
-		cmd_history_revision = 1;
-}
-
 // Error set by commands
 __xdata uint8_t err_status;
 
@@ -2189,7 +2181,7 @@ void cmd_parser(void) __banked
 				i++;
 			} while(cmd_buffer[i] != NUL);
 
-			history_changed();
+			cmd_history_changed();
 			// Copy last cmd-buffer to history.
 			cmd_history_ptr = (cmd_history_ptr + i) & CMD_HISTORY_MASK;
 			__xdata uint16_t p = cmd_history_ptr;
@@ -2205,7 +2197,7 @@ void cmd_parser(void) __banked
 
 void clear_command_history(void) __banked
 {
-	history_changed();
+	cmd_history_changed();
 	for (cmd_history_ptr = 0; cmd_history_ptr < CMD_HISTORY_SIZE; cmd_history_ptr++)
 		cmd_history[cmd_history_ptr] = 0;
 	cmd_history_ptr = 0;

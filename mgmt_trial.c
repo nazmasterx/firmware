@@ -10,6 +10,7 @@
 #include "dns.h"
 #include "dhcp.h"
 #include "mgmt_trial.h"
+#include "cmd_parser.h"
 
 #pragma codeseg BANK4
 #pragma constseg BANK4
@@ -102,6 +103,8 @@ void trial_revert(void) __banked
 	memcpy(hostname, saved.name, sizeof(hostname));
 	cmd_history_ptr = saved.log_pos;
 	memcpy(cmd_history, saved.log, sizeof(saved.log));
+	/* A preview from the pending trial must never clear the restored log. */
+	cmd_history_changed();
 	trial_id = 0;
 	if (saved.dhcp)
 		dhcp_start();

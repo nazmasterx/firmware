@@ -10,6 +10,14 @@ extern __bit cmd_available;
 extern __xdata uint8_t err_status;
 extern __xdata uint16_t cmd_history_revision;
 
+/* A short-lived save preview needs to notice writes even if the ring
+ * returns to the same position. Keep the token in parse_short's range. */
+static inline void cmd_history_changed(void)
+{
+	if (++cmd_history_revision > 65000)
+		cmd_history_revision = 1;
+}
+
 /* Health instrumentation, built with HEALTH=1. Without it the hooks below
  * compile to nothing and the "health" command does not exist. */
 #ifdef HEALTH
