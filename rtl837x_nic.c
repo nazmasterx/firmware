@@ -27,32 +27,29 @@ bool nic_rx_dma(__xdata uint8_t *buffer, uint16_t ring_ptr, uint8_t words) __ree
 }
 #endif
 
-static bool nic_rx_copy(__xdata uint8_t *buffer, uint16_t ring_ptr, uint8_t words) __reentrant
-{
-	if (ring_ptr > RTL837X_NIC_RX_RING_BYTES || (ring_ptr & 7))
-		return false;
-	if (ring_ptr == RTL837X_NIC_RX_RING_BYTES)
-		ring_ptr = 0;
-
-	return nic_rx_dma(buffer, ring_ptr, words);
-}
-
-
+/* Validate each starting address once. Calling DMA directly avoids a
+ * second reentrant stack frame for both transfers of every packet. */
 bool nic_rx_header(uint16_t ring_ptr) __reentrant
 {
-	if (ring_ptr >= RTL837X_NIC_RX_RING_BYTES)
+	if (ring_ptr >= RTL837X_NIC_RX_RING_BYTES || (ring_ptr & 7))
 		return false;
-	return nic_rx_copy(rx_headers, ring_ptr, 1);
+	return nic_rx_dma(rx_headers, ring_ptr, 1);
 }
 
 
 bool nic_rx_packet(__xdata uint8_t *buffer, uint16_t ring_ptr) __reentrant
 {
-	uint16_t len = ((uint16_t)rx_headers[5] << 8) | rx_headers[4];
+	uint16_t len = rx_headers[4];
+	len |= (uint16_t)rx_headers[5] << 8;
 
 	if (!len || len > UIP_CONF_BUFFER_SIZE)
 		return false;
-	return nic_rx_copy(buffer, ring_ptr, (len + 7) >> 3);
+	/* Only a payload can follow the last descriptor across the boundary. */
+	if ((ring_ptr & 7) || ring_ptr > RTL837X_NIC_RX_RING_BYTES)
+		return false;
+	if (ring_ptr == RTL837X_NIC_RX_RING_BYTES)
+		ring_ptr = 0;
+	return nic_rx_dma(buffer, ring_ptr, (len + 7) >> 3);
 }
 
 
