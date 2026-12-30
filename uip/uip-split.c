@@ -69,7 +69,7 @@ uip_split_output(void) __banked
   BUF->len[1] = uip_len & 0xff;
   uip_arp_out();
   tcpip_output();
-  if(ETH->type == HTONS(UIP_ETHTYPE_ARP)) {
+  if(!uip_len || ETH->type == HTONS(UIP_ETHTYPE_ARP)) {
     return;
   }
 
