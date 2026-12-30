@@ -54,13 +54,17 @@ void lldp_tick(void) __banked
 
     timer_reset(&lldp_timer);
 
-    if (!lldp_enabled) {
+    /* Remember only ports eligible to advertise. A live port that
+     * rejoins the transmit set needs fast start even without a flap. */
+    links = lldp_logical_port_status &
+            (PORT_BIT(MACHINE_MAX_PORT + 1) - PORT_BIT(MACHINE_MIN_PORT));
+    if (!lldp_enabled || !links) {
         lldp_was_enabled = false;
         return;
     }
 
-    links = lldp_links();
-    if (!lldp_was_enabled || (links & ~lldp_links_last & lldp_logical_port_status))
+    links &= lldp_links();
+    if (!lldp_was_enabled || (links & ~lldp_links_last))
         lldp_fast = LLDP_FAST_TX_COUNT;
     lldp_links_last = links;
     lldp_was_enabled = true;
