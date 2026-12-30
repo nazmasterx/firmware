@@ -781,10 +781,28 @@ void send_bandwidth(void)
 void send_storm(void)
 {
 	__xdata uint8_t i, t, idx;
+	__xdata uint16_t enabled[STORM_TYPES];
+	__xdata uint8_t mode[4];
+
+	/* Each class has one shared enable mask. Refresh it on every request. */
+	for (t = 0; t < STORM_TYPES; t++) {
+		reg_read(RTL837X_STORM_CTRL + (t << 2));
+		enabled[t] = ((uint16_t)SFR_DATA_8 << 8) | SFR_DATA_0;
+	}
 
 	slen = strtox(outbuf, HTTP_RESPONSE_JSON);
 	char_to_html('[');
 	for (i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
+		/* Four consecutive meters per port. Load the mode word on the
+		 * first port and at the 31/32 boundary on nine-port chips. */
+		idx = STORM_METER(i, 0);
+		if (i == MACHINE_MIN_PORT || !(idx & 31)) {
+			reg_read(RTL837X_METER_MODE + ((idx >> 5) << 2));
+			mode[0] = SFR_DATA_0;
+			mode[1] = SFR_DATA_8;
+			mode[2] = SFR_DATA_16;
+			mode[3] = SFR_DATA_24;
+		}
 		str_code_to_html("{" JSONQUOTE("port") ":");
 		itoa_html(machine.log_to_phys_port[i]);
 		char_to_html(',');
@@ -793,12 +811,12 @@ void send_storm(void)
 			char_to_html('"');
 			str_code_to_html(http_storm_names[t]);
 			str_code_to_html("\":{" JSONQUOTE("enabled") ":");
-			bool_to_json(reg_bit_test(RTL837X_STORM_CTRL + (t << 2), i));
+			bool_to_json((enabled[t] >> i) & 1);
 
 			str_code_to_html("," JSONQUOTE("unit") ":");
 			idx = STORM_METER(i, t);
 
-			if (reg_bit_test(RTL837X_METER_MODE + ((idx >> 5) << 2), idx & 0x1f)) {
+			if (mode[(idx >> 3) & 3] & (1 << (idx & 7))) {
 				str_code_to_html(JSONQUOTE("pps"));
 			} else {
 				str_code_to_html(JSONQUOTE("kbit/s"));
@@ -806,7 +824,7 @@ void send_storm(void)
 
 			str_code_to_html("," JSONQUOTE("rate") ":\"0x");
 
-			reg_read_m(RTL837X_METER_RATE + (STORM_METER(i, t) << 2));
+			reg_read_m(RTL837X_METER_RATE + (idx << 2));
 			byte_to_html(sfr_data[1]);
 			byte_to_html(sfr_data[2]);
 			byte_to_html(sfr_data[3]);

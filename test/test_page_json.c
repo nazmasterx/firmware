@@ -255,6 +255,52 @@ static void t_config(void)
 	CHECK(flash_bytes_read <= 2 * 256 + 300, "two chunks are scanned for the NUL, then the text is read");
 }
 
+/* A storm page covers four traffic classes. Two mode registers meet at
+ * meters 31/32. Compare every field, including disabled meters and port 8. */
+static void t_storm(void)
+{
+	extern const struct machine machine;
+	static const char *const names[] = {"bcast", "mcast", "ucast", "umcast"};
+	const unsigned ports = MACHINE_MAX_PORT - MACHINE_MIN_PORT + 1;
+	const unsigned reads = 4 + (MACHINE_MIN_PORT < 2 ? 2 : 1) + 4 * ports;
+	char expected[TCP_OUTBUF_SIZE];
+
+	hw_reset();
+	for (unsigned pass = 0; pass < 2; pass++) {
+		uint32_t modes[2] = {0x96000000, 0x0a35d27c};
+		uint16_t active[4] = {0x101, 0x052, 0x0a4, 0x1c8};
+		for (unsigned t = 0; t < 4; t++) {
+			if (pass) active[t] ^= 0x1ff;
+			hw_reg_set(RTL837X_STORM_CTRL + 4*t, active[t]);
+		}
+		for (unsigned w = 0; w < 2; w++) {
+			if (pass) modes[w] = ~modes[w];
+			hw_reg_set(RTL837X_METER_MODE + 4*w, modes[w]);
+		}
+		char *p = expected;
+		*p++ = '[';
+		for (unsigned i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
+			if (i != MACHINE_MIN_PORT) *p++ = ',';
+			p += sprintf(p, "{\"port\":%u", (unsigned)machine.log_to_phys_port[i]);
+			for (unsigned t = 0; t < 4; t++) {
+				unsigned m = 24 + 4*i + t;
+				unsigned rate = (pass ? 0xabc000 : 0x001200) + m;
+				hw_reg_set(RTL837X_METER_RATE + 4*m, 0xfe000000u | rate);
+				p += sprintf(p, ",\"%s\":{\"enabled\":%s,\"unit\":\"%s\",\"rate\":\"0x%06x\"}",
+					names[t], (active[t] >> i) & 1 ? "true" : "false",
+					(modes[m / 32] >> (m % 32)) & 1 ? "pps" : "kbit/s", rate);
+			}
+			*p++ = '}';
+		}
+		strcpy(p, "]");
+		unsigned long start = hw_reads;
+		send_storm();
+		printf("storm: %u ports, %lu reads, %lu writes\n", ports, hw_reads - start, hw_writes);
+		CHECK(!strcmp(body(), expected), "fresh storm JSON, including port order and meter units");
+		CHECK(hw_reads - start == reads && !hw_writes, "one read per storm register, no writes");
+	}
+}
+
 static void t_status_macs(void)
 {
 	const char *p1, *end, *mac;
@@ -340,6 +386,7 @@ int main(void)
 	t_l2();
 	t_l2_page();
 	t_status_counters();
+	t_storm();
 	t_status_macs();
 	t_config();
 	t_ports();
