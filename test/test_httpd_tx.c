@@ -197,7 +197,7 @@ uint16_t trial_id;
 void send_config(void) { }
 void send_cmd_log(void) { }
 void send_lag(void) { }
-void send_lag_check(uint16_t mask) { (void)mask; }
+bool send_lag_check(uint16_t mask) { (void)mask; return false; }
 void send_stp(void) { }
 void send_stp_counters(void) { }
 void send_vlanlist(void) { }

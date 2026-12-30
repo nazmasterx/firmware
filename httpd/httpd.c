@@ -1033,8 +1033,8 @@ newdata:
 				if (!strstart(args, "mask=") || parse_short(args + 5)
 				    || !short_parsed || short_parsed > 511)
 					send_bad_request();
-				else
-					send_lag_check(short_parsed);
+				else if (send_lag_check(short_parsed))
+					send_bad_request();
 			} else if (!strcmp(q, "/traffic.json")) {
 				send_traffic();
 			} else if (!strcmp(q, "/information.json")) {

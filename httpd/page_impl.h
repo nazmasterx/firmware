@@ -34,7 +34,7 @@ void send_isolation(void);
 void send_config(void);
 void send_cmd_log(void);
 void send_lag(void);
-void send_lag_check(uint16_t mask);
+bool send_lag_check(uint16_t mask);
 void send_stp(void) __banked;
 void send_lldp(void);
 void send_stp_counters(void) __banked;

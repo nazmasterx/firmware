@@ -46,6 +46,8 @@ TABLE_ENV = support.c hw_mock.c env_tables.c $(SRCROOT)/cmd_editor.c \
             $(SRCROOT)/rtl837x_port.c $(SRCROOT)/httpd/page_impl.c \
             $(SRCROOT)/httpd/html_out.c $(SRCROOT)/machine.c
 
+TESTS += $(BUILDDIR)/test_lag_sparse
+
 all: run stp imagebuilder
 
 imagebuilder: $(BUILDDIR)/imagebuilder
@@ -85,6 +87,10 @@ $(BUILDDIR)/test_timer: test_timer.c support.c $(SRCROOT)/cmd_editor.c $(SRCROOT
 # Discard unused TX functions so this RX fixture needs no TX register mocks.
 $(BUILDDIR)/test_nic_rx: test_nic_rx.c $(SRCROOT)/rtl837x_nic.c $(SRCROOT)/rtl837x_nic.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections $(filter %.c,$^) -o $@ $(LDFLAGS) -Wl,--gc-sections
+
+$(BUILDDIR)/test_lag_sparse: CFLAGS += -DMACHINE_MIN_PORT=3 -DRTLP_TEST_IS8373=0 -DRTLP_TEST_SPARSE
+$(BUILDDIR)/test_lag_sparse: test_lag_sparse.c $(TABLE_ENV) hw_mock.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS)
 
 $(BUILDDIR)/test_page_json: CFLAGS += -DRTLP_TEST_PORTS
 $(BUILDDIR)/test_page_json: test_page_json.c $(TABLE_ENV) hw_mock.h | $(BUILDDIR)
