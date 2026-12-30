@@ -125,7 +125,7 @@ void hw_l2_put(uint16_t idx, const uint8_t mac[6], uint16_t vid, uint16_t port_o
 	if (!e)
 		e = l2_free();
 	e->present = true;
-	e->idx = idx & 0xfff;
+	e->idx = idx & 0x1fff;
 	e->a = ((uint32_t)mac[2] << 24) | ((uint32_t)mac[3] << 16) | ((uint32_t)mac[4] << 8) | mac[5];
 	e->b = (0x20u << 24) | ((uint32_t)(vid & 0xfff) << 16) | ((uint32_t)mac[0] << 8) | mac[1];
 	if (mc) {
@@ -154,12 +154,18 @@ void hw_l2_decode(const struct hw_l2 *e, uint8_t mac[6], uint16_t *vid, uint16_t
 
 /* ---- the engine ------------------------------------------------------ */
 
+static void l2_status(bool hit, uint16_t idx)
+{
+	regfile[RTL837x_TBL_DATA_0] = (regfile[RTL837x_TBL_DATA_0] & ~0x3fffu)
+		| ((idx & 0x1000u) << 1) | (hit ? 0x1000u : 0) | (idx & 0xfff);
+}
+
 static void l2_out(const struct hw_l2 *e, uint16_t idx)
 {
 	regfile[RTL837x_L2_DATA_OUT_A] = e ? e->a : 0;
 	regfile[RTL837x_L2_DATA_OUT_B] = e ? e->b : 0;
 	regfile[RTL837x_L2_DATA_OUT_C] = e ? e->c : 0;
-	regfile[RTL837x_TBL_DATA_0] = (regfile[RTL837x_TBL_DATA_0] & ~0x1fffu) | (e ? 0x1000 : 0) | (idx & 0xfff);
+	l2_status(e != 0, idx);
 }
 
 static void table_exec(uint32_t ctrl)
@@ -182,6 +188,16 @@ static void table_exec(uint32_t ctrl)
 	uint8_t  method = (d0 >> 14) & 0x3;
 	bool     clear  = (d0 >> 18) & 1;
 
+	/* CLEAR uses the 13-bit command address even after a MAC lookup. */
+	idx = (ctrl >> 16) & 0x1fff;
+	if (write && clear) {
+		for (int i = 0; i < HW_L2_MAX; i++)
+			if (l2[i].present && l2[i].idx == idx)
+				l2[i].present = false;
+		l2_status(idx < 4096 + 64, idx);
+		return;
+	}
+
 	if (method == TBL_LUTREAD_MAC) {
 		struct hw_l2 key = { .present = true, .a = regfile[RTL837x_TBL_DATA_IN_A],
 				     .b = regfile[RTL837x_TBL_DATA_IN_B], .c = regfile[RTL837x_TBL_DATA_IN_C] };
@@ -189,12 +205,6 @@ static void table_exec(uint32_t ctrl)
 		l2_key(&key, mac, &vid);
 		struct hw_l2 *e = (struct hw_l2 *)hw_l2_find(mac, vid);
 		if (write) {
-			if (clear) {
-				if (e)
-					e->present = false;
-				l2_out(0, 0);
-				return;
-			}
 			if (!e) {
 				e = l2_free();
 				e->idx = l2_hash(mac, vid);
