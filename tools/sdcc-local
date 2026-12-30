@@ -1,0 +1,39 @@
+#!/bin/sh
+# Opt-in driver for a relocated prebuilt project compiler. From the source
+# root, after installing the usual toolchain, build in a fresh tree with
+#   make MACHINE=... SDCC="$PWD/tools/sdcc-local"
+#   make -C installer SDCC="$PWD/tools/sdcc-local"
+# This project uses MCS51 small mode. Keep the default runtime link order.
+# Explicit paths prevent SDCC from also searching the original build host.
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+key=$(cat "$root"/sdcc/* | cksum | cut -d' ' -f1)
+prefix="$root/toolchain/sdcc-$key"
+share="$prefix/share/sdcc"
+unset SDCC_HOME SDCC_INCLUDE SDCC_LIB
+for file in bin/sdcc bin/sdcpp bin/sdas8051 bin/sdld; do
+    if [ ! -x "$prefix/$file" ]; then
+        echo "Missing project tool $prefix/$file" >&2
+        exit 1
+    fi
+done
+for arg do
+    case "$arg" in
+        --model-*) echo 'Only default MCS51 small mode is supported' >&2; exit 1 ;;
+    esac
+done
+# Use explicit project headers for both the application and installer.
+for arg do
+    if [ "$arg" = -c ]; then
+        exec "$prefix/bin/sdcc" --nostdinc -I"$share/include/mcs51" -I"$share/include" --nostdlib "$@"
+    fi
+done
+lib="$share/lib/small"
+for file in mcs51 libsdcc libint liblong libfloat; do
+    if [ ! -s "$lib/$file.lib" ]; then
+        echo "Missing project library $lib/$file.lib" >&2
+        exit 1
+    fi
+done
+exec "$prefix/bin/sdcc" --nostdinc --nostdlib -L"$lib" \
+    -lmcs51 -llibsdcc -llibint -lliblong -llibfloat "$@"
