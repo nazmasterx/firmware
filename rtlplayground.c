@@ -1755,14 +1755,14 @@ void main(void)
 	port_l2_static_mgmt(uip_ethaddr.addr, management_vlan, false);
 	/* After the config: a name from it wins, otherwise derive one. */
 	set_hostname_default();
+	/* Publish readiness only after the input ring has been reset. */
+	cmd_editor_init();
 	print_cmd_prompt();
 	timer_set(&second, SYS_TICK_HZ);
 	timer_set(&sfp_poll, SFP_TICK_STEP);
 	idle_ready = 1;
 
 	set_sys_led_state(SYS_LED_ON);
-
-	cmd_editor_init();
 
 	health_stack_paint();
 	while (1) {
