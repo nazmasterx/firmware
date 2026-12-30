@@ -113,6 +113,15 @@ $(BUILDDIR)/test_cpu_vlan_8372: CFLAGS += -DMACHINE_MAX_PORT=7 -DMACHINE_MIN_POR
 $(BUILDDIR)/test_cpu_vlan_full $(BUILDDIR)/test_cpu_vlan_restricted $(BUILDDIR)/test_cpu_vlan_8372: test_cpu_vlan.c $(TABLE_ENV) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS)
 
+# Both odd/even boundaries for the packed PVID trial checkpoint.
+TRIAL_PAIRS = $(addprefix $(BUILDDIR)/test_trial_pairs_,08 07 38 37)
+TESTS += $(TRIAL_PAIRS)
+$(BUILDDIR)/test_trial_pairs_07: CFLAGS += -DMACHINE_MAX_PORT=7
+$(BUILDDIR)/test_trial_pairs_38: CFLAGS += -DMACHINE_MIN_PORT=3 -DRTLP_TEST_IS8373=0
+$(BUILDDIR)/test_trial_pairs_37: CFLAGS += -DMACHINE_MIN_PORT=3 -DMACHINE_MAX_PORT=7 -DRTLP_TEST_IS8373=0
+$(TRIAL_PAIRS): test_trial_pairs.c $(TABLE_ENV) $(SRCROOT)/mgmt_trial.c $(SRCROOT)/timer.c | $(BUILDDIR)
+	$(CC) $(CFLAGS) -DRTLP_TRIAL_TEST $^ -o $@ $(LDFLAGS)
+
 run: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
 		echo "=== $$t ==="; \
