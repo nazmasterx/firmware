@@ -373,8 +373,18 @@ void memcpy(__xdata void * __xdata dst, __xdata const void * __xdata src, uint16
 {
 	__xdata uint8_t *d = dst;
 	__xdata const uint8_t *s = src;
-	while (len--)
-		*d++ = *s++;
+	/* The 8051 can decrement and branch on an 8-bit register in
+	 * one instruction. Copy the short part first, then full runs of
+	 * 256 bytes. A zero count enters the inner loop for a full run. */
+	if (!len)
+		return;
+	uint8_t count = len;
+	uint8_t more = (len - 1) >> 8;
+	do {
+		do {
+			*d++ = *s++;
+		} while (--count);
+	} while (more--);
 }
 
 int memcmp(__xdata const void *a, __xdata const void *b, uint16_t len)
