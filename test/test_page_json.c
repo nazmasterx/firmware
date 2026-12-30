@@ -252,7 +252,33 @@ static void t_config(void)
 	send_config();
 	printf("      %u bytes read from the flash\n", (unsigned)flash_bytes_read);
 	CHECK(!strcmp(body(), cfg), "the configuration is sent up to its NUL");
-	CHECK(flash_bytes_read <= 2 * 256 + 300, "two chunks are scanned for the NUL, then the text is read");
+	CHECK(flash_bytes_read == 512, "two pages without rereading the body");
+
+	/* Exercise every possible terminator placement and a missing NUL.
+	 * body() adds a terminator, which would overwrite a full last byte. */
+	extern uint16_t cont_len;
+	extern uint32_t cont_addr;
+	const uint16_t header = slen - 300;
+	const uint16_t room = TCP_OUTBUF_SIZE - header;
+	unsigned bad = 0, repeated = 0;
+	for (unsigned i = 0; i < CONFIG_LEN; i++)
+		flash_image[i] = 1 + (i * 11) % 254;
+	for (unsigned n = 0; n <= CONFIG_LEN; n++) {
+		unsigned first = n > room ? room : n;
+		if (n) flash_image[n-1] = 1 + ((n-1) * 11) % 254;
+		if (n < CONFIG_LEN) flash_image[n] = 0;
+		cont_len = 0;
+		flash_bytes_read = 0;
+		send_config();
+		if (slen != header + first || memcmp(outbuf + header, flash_image, first) ||
+		    cont_len != n - first || (cont_len && cont_addr != CONFIG_START + first))
+			bad++;
+		if (flash_bytes_read != (n == CONFIG_LEN ? n : ((n / 256) + 1) * 256))
+			repeated++;
+	}
+	CHECK(!bad, "all 4097 config lengths preserve the payload and continuation offset");
+	CHECK(!repeated, "only the pages through the terminator are read to prepare the reply");
+	cont_len = 0;
 }
 
 static void t_status_macs(void)
