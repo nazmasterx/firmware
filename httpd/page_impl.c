@@ -111,30 +111,25 @@ static void temp_to_html(void)
 	char_to_html('C');
 }
 
-/* Converts sfr_data[] into raw hex string.
-   Suppress leading zeros.
-*/
+/* The register is big-endian. Skip zero bytes, then suppress only
+ * the first high nibble. Zero itself must still contribute one digit. */
 void sfr_data_to_html(void)
 {
- 	uint8_t print_zeros = 0;
-	uint8_t val = 0;
+	__xdata uint8_t *dst = outbuf + slen;
+	uint8_t i = 0, value;
 
-	for (uint8_t nibble = 0; nibble < 8; nibble++) {
-	  	if (!(nibble & 1))
-	        val = sfr_data[nibble>>1];
-		// force the swap instruction, itohex() ignores the upper nibble.
-		val = (val << 4) | (val >> 4);
-		// when print_zeros is not zero, we know that a non-zero number has printed.
-		// That have to print all the next numbers.
-		print_zeros |= val;
-		// only care about lower nibble, that is what is printed.
-		print_zeros &= 0x0f;
-		if (print_zeros)
-			charhex_to_html(val);
+	while (i < 3 && !sfr_data[i])
+		i++;
+	value = sfr_data[i];
+	if (value >= 16)
+		*dst++ = itohex(value >> 4);
+	*dst++ = itohex(value);
+	while (++i < 4) {
+		value = sfr_data[i];
+		*dst++ = itohex(value >> 4);
+		*dst++ = itohex(value);
 	}
-	if (print_zeros == 0) {
-	    char_to_html('0');
-	}
+	slen = dst - outbuf;
 }
 
 
