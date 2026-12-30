@@ -101,6 +101,27 @@ static void t_history(void)
 	memset(cmd_history, 0, CMD_HISTORY_SIZE);
 }
 
+static void t_fragments(void)
+{
+	/* Match the exact-size HTTP output buffer. In particular the final
+	 * append must not store a terminator one byte beyond it. */
+	static const char fragment[] = "abc\200\377:";
+	unsigned bad = 0;
+	for (unsigned i = 0; i + sizeof(fragment) - 1 <= sizeof(outbuf); i++) {
+		memset(outbuf, 0xa5, sizeof(outbuf));
+		slen = i;
+		str_code_to_html("");
+		str_code_to_html(fragment);
+		str_code_to_html("");
+		if (slen != i + sizeof(fragment) - 1 ||
+		    memcmp(outbuf + i, fragment, sizeof(fragment) - 1) ||
+		    (i && outbuf[i-1] != 0xa5) || (slen < sizeof(outbuf) && outbuf[slen] != 0xa5))
+			bad++;
+	}
+	CHECK(!bad, "append fragments at every legal offset including exact fit and empty strings");
+	out_reset();
+}
+
 static void t_vlan(void)
 {
 	printf("[test] /vlan.json shows what vlan_create and pvid wrote\n");
@@ -333,6 +354,7 @@ static void t_ports(void)
 int main(void)
 {
 	printf("== httpd/page_impl.c JSON tests ==\n");
+	t_fragments();
 	t_history();
 	t_vlan();
 	t_lag_check();
