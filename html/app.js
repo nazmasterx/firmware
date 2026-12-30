@@ -5441,6 +5441,16 @@ function mergeConf(base, texts) {
             conf.push(line);
         });
     });
+    // A rename appends the new hostname. Move it before DHCP on Save only
+    // when there is one of each. Preserve ambiguous sequences and other lines.
+    var pair = conf.filter(function(c) {
+        return /^(ip|hostname)(\s|$)/.test(c)
+    });
+    if (pair.length === 2 && pair[0] === "ip dhcp" &&
+            /^hostname /.test(pair[1]) && isConfCmd(pair[1])) {
+        conf.splice(conf.indexOf(pair[1]), 1);
+        conf.splice(conf.indexOf(pair[0]), 0, pair[1]);
+    }
     return conf;
 }
 
