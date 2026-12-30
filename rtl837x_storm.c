@@ -11,15 +11,6 @@
 extern __code const struct machine machine;
 extern __xdata uint8_t sfr_data[4];
 
-/* RTL837X_STORM_MIDX words, row type * 2 + half: half 0 holds ports 0-4, half 1 ports 5-9,
- * 6 bits per port, each set to STORM_METER(port, type) */
-static const __code uint8_t storm_midx[8][4] = {
-	{ 0x28, 0x92, 0x07, 0x18 }, { 0x3c, 0xe3, 0x4c, 0x2c },
-	{ 0x29, 0x96, 0x17, 0x59 }, { 0x3d, 0xe7, 0x5c, 0x6d },
-	{ 0x2a, 0x9a, 0x27, 0x9a }, { 0x3e, 0xeb, 0x6c, 0xae },
-	{ 0x2b, 0x9e, 0x37, 0xdb }, { 0x3f, 0xef, 0x7c, 0xef },
-};
-
 __code const char * __code const storm_names[STORM_TYPES] = { " bcast ", " mcast ", " ucast ", " umcast " };
 
 void storm_set(uint8_t port, __xdata uint8_t type, __xdata uint32_t rate, __xdata uint8_t pps) __banked
@@ -27,6 +18,9 @@ void storm_set(uint8_t port, __xdata uint8_t type, __xdata uint32_t rate, __xdat
 	__xdata uint8_t idx = STORM_METER(port, type);
 	__xdata uint8_t row = (type << 1) | (port >= 5 ? 1 : 0);
 	__xdata uint8_t * __xdata r = (uint8_t *)&rate;
+
+	if (!MACHINE_PORT_VALID(port) || type >= STORM_TYPES)
+		return;
 
 	sfr_data[0] = 0;
 	sfr_data[1] = r[2];
@@ -46,10 +40,27 @@ void storm_set(uint8_t port, __xdata uint8_t type, __xdata uint32_t rate, __xdat
 	else
 		reg_bit_clear(RTL837X_METER_MODE + ((idx >> 5) << 2), idx & 0x1f);
 
-	sfr_data[0] = storm_midx[row][0];
-	sfr_data[1] = storm_midx[row][1];
-	sfr_data[2] = storm_midx[row][2];
-	sfr_data[3] = storm_midx[row][3];
+	/* Each row shares five six-bit selectors and two reserved bits.
+	 * Ports at offsets 1 and 2 straddle adjacent bytes. */
+	reg_read_m(RTL837X_STORM_MIDX + (row << 2));
+	switch (port % 5) {
+	case 0:
+		sfr_mask_data(0, 0x3f, idx);
+		break;
+	case 1:
+		sfr_mask_data(0, 0xc0, idx << 6);
+		sfr_mask_data(1, 0x0f, idx >> 2);
+		break;
+	case 2:
+		sfr_mask_data(1, 0xf0, idx << 4);
+		sfr_mask_data(2, 0x03, idx >> 4);
+		break;
+	case 3:
+		sfr_mask_data(2, 0xfc, idx << 2);
+		break;
+	default:
+		sfr_mask_data(3, 0x3f, idx);
+	}
 	reg_write_m(RTL837X_STORM_MIDX + (row << 2));
 
 	reg_bit_set(RTL837X_STORM_CTRL + (type << 2), port);
@@ -58,6 +69,8 @@ void storm_set(uint8_t port, __xdata uint8_t type, __xdata uint32_t rate, __xdat
 
 void storm_off(uint8_t port, __xdata uint8_t type) __banked
 {
+	if (!MACHINE_PORT_VALID(port) || type >= STORM_TYPES)
+		return;
 	reg_bit_clear(RTL837X_STORM_CTRL + (type << 2), port);
 }
 
