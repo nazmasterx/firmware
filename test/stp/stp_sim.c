@@ -2213,6 +2213,53 @@ static void scen_counters(void)
 	check(zero, "stp clear zeroes every counter on every port");
 }
 
+static void scen_hello_and_update(void)
+{
+	extern uint16_t port_hello[STP_ENTITIES], stp_sec_tick, stp_newinfo;
+	extern uint8_t stp_tx_budget[STP_ENTITIES];
+	struct sim_bpdu proposal = root_on(8);
+	unsigned before;
+
+	printf("A queued update and a periodic hello share one BPDU and one hold credit\n");
+	reset_all();
+	links_set(LINK(1) | LINK(9));
+	secs(5);
+	stp_sec_tick = 0;
+	port_hello[0] = port_hello[8] = 1;
+	stp_tx_budget[0] = stp_tx_budget[8] = 2;
+	stp_tcwhile[8] = 3;
+	stp_port_mcheck(8);
+	tx_frames[0] = tx_frames[8] = 0;
+	before = stp_cnt[STP_CNT_TX][8];
+	tick(1);
+	printf("  coincident hello and update: %d BPDUs, %u hold credits left\n",
+		tx_frames[8], stp_tx_budget[8]);
+	check(tx_frames[8] == 1 && stp_cnt[STP_CNT_TX][8] == before + 1,
+	      "one frame on the high-numbered port");
+	check(stp_tx_budget[8] == 1 && (last_tx[8].flags & BPDU_FLAG_TC),
+	      "the update carries TC and uses a single credit");
+	check(tx_frames[0] == 1 && stp_tx_budget[0] == 1,
+	      "a simultaneous hello on a different port is independent");
+	check(!(stp_newinfo & LINK(9)) && port_hello[8] == stp_hello_s * STP_HZ,
+	      "the update is consumed and the periodic timer rearms");
+	stp_port_mcheck(8);
+	tick(1);
+	check(tx_frames[8] == 2 && !stp_tx_budget[8] && port_hello[8] == stp_hello_s * STP_HZ - 1,
+	      "the spare credit sends a later update without shifting the deadline");
+	stp_port_mcheck(8);
+	tick(1);
+	check(tx_frames[8] == 2, "an exhausted hold budget still suppresses transmission");
+
+	proposal.flags = 0x3e;
+	bpdu_in(&proposal);
+	port_hello[8] = 1;
+	stp_tx_budget[8] = 2;
+	tx_frames[8] = 0;
+	tick(1);
+	check(stp_root_port == 8 && tx_frames[8] == 1 && (last_tx[8].flags & BPDU_FLAG_AGREEMENT),
+	      "the root port still returns its queued agreement on the hello tick");
+}
+
 static void scen_path_cost_method(void)
 {
 	struct sim_bpdu r;
@@ -2722,6 +2769,7 @@ int main(int argc, char **argv)
 	scen_port_roles();
 	scen_no_tx_without_link();
 	scen_counters();
+	scen_hello_and_update();
 	scen_path_cost_method();
 	scen_bpdu_handling();
 	scen_last_tc();
