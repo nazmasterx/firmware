@@ -1158,47 +1158,36 @@ void send_traffic(void)
 void send_config(void)
 {
 	dbg_string("send_config called\n");
-	__xdata uint32_t pos = CONFIG_START;
-	__xdata uint16_t valid_len = 0;
-	__xdata uint16_t len_left = CONFIG_LEN;
-	__xdata uint16_t chunk;
-	__xdata uint8_t flash_buf[256];
-	
+	__xdata uint8_t scratch[FLASH_PAGE_SIZE];
+	__xdata uint8_t * __xdata page;
+	__xdata uint16_t pos, room, used, keep;
+
 	slen = strtox(outbuf, HTTP_RESPONSE_TXT);
-	
-	// Scan through config to find the end of valid data (null terminator)
-	do {
-		chunk = (len_left > 256) ? 256 : len_left;
-		flash_region.addr = pos;
-		flash_region.len = chunk;
-		flash_read_bulk(flash_buf);
-		
-		// Look for null terminator in this chunk
-		for (uint16_t i = 0; i < chunk; i++) {
-			if (flash_buf[i] == 0) {
-				// Found end of valid data
-				valid_len += i;
-				goto found_end;
-			}
+	cont_len = 0;
+	/* Read complete pages directly into the response while they fit.
+	 * The boundary page and any continuation are scanned in scratch.
+	 * ACK processing still fetches the continuation by flash address. */
+	for (pos = 0; pos < CONFIG_LEN; pos += FLASH_PAGE_SIZE) {
+		room = TCP_OUTBUF_SIZE - slen;
+		page = room >= FLASH_PAGE_SIZE ? outbuf + slen : scratch;
+		flash_region.addr = CONFIG_START + pos;
+		flash_region.len = FLASH_PAGE_SIZE;
+		flash_read_bulk(page);
+		for (used = 0; used < FLASH_PAGE_SIZE && page[used]; ++used)
+			;
+		keep = used < room ? used : room;
+		if (room < FLASH_PAGE_SIZE)
+			for (__xdata uint16_t i = 0; i < keep; ++i)
+				outbuf[slen + i] = page[i];
+		slen += keep;
+		if (used > keep) {
+			if (!cont_len)
+				cont_addr = CONFIG_START + (pos + keep);
+			cont_len += used - keep;
 		}
-		
-		valid_len += chunk;
-		len_left -= chunk;
-		pos += chunk;
-	} while (len_left > 0);
-	
-found_end:
-	// Now send the valid data
-	if (valid_len > (TCP_OUTBUF_SIZE - slen)) {
-		cont_len = valid_len - (TCP_OUTBUF_SIZE - slen);
-		valid_len = TCP_OUTBUF_SIZE - slen;
-		cont_addr = CONFIG_START + valid_len;
+		if (used < FLASH_PAGE_SIZE)
+			break;
 	}
-	
-	flash_region.addr = CONFIG_START;
-	flash_region.len = valid_len;
-	flash_read_bulk(outbuf + slen);
-	slen += valid_len;
 }
 
 void send_cmd_log(void)
