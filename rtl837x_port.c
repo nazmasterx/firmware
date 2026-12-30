@@ -1025,6 +1025,10 @@ void port_l2_static_mgmt(__xdata uint8_t *mac, __xdata uint16_t vlan, __xdata bo
 		sfr_data[1] |= 0x04; // CLEAR-entry
 		reg_write_m(RTL837x_TBL_DATA_0);
 		__xdata uint16_t idx = (((uint16_t)sfr_data[2] & 0x0f) << 8) | sfr_data[3];
+		/* DATA_0 bit 12 is HIT. Bit 13 selects CAM and becomes
+		 * address bit 12 in the indexed CLEAR command. */
+		if (sfr_data[2] & 0x20)
+			idx |= 0x1000;
 		REG_WRITE(RTL837X_TBL_CTRL, idx >> 8, idx & 0xff, TBL_L2_UNICAST, TBL_WRITE | TBL_EXECUTE);
 	} else {
 		// method-0 write: the hardware hashes the key and places the entry

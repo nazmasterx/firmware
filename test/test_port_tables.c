@@ -111,6 +111,38 @@ static void t_l2mc(void)
 	}
 }
 
+static void t_mgmt_clear(void)
+{
+	uint8_t mac[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+	unsigned sram = 0, cam = 0;
+	for (unsigned idx = 0; idx < 4096 + 64; idx++) {
+		hw_reset();
+		/* Same MAC on another VLAN. Every CAM slot shadows a live
+		 * SRAM entry with the same low 12 address bits. */
+		unsigned other = idx >= 4096 ? idx - 4096 : (idx ? 0 : 4096);
+		hw_l2_put(idx, mac, 2, CPU_LOGICAL_PORT, true);
+		hw_l2_put(other, mac, 1, 4, false);
+		port_l2_static_mgmt(mac, 2, true);
+		uint32_t ctrl = hw_reg_get(RTL837X_TBL_CTRL);
+		const struct hw_l2 *kept = hw_l2_find(mac, 1);
+		if (!(ctrl & TBL_WRITE) || (ctrl >> 16) != idx ||
+		    !kept || kept->idx != other || hw_l2_find(mac, 2)) {
+			if (idx < 4096) sram++;
+			else cam++;
+		}
+	}
+	printf("[test] management CLEAR: %u/4096 SRAM and %u/64 CAM failures\n", sram, cam);
+	CHECK(!sram, "SRAM hit clears exactly the selected slot, including zero");
+	CHECK(!cam, "CAM hit clears the overflow slot and preserves the SRAM alias");
+	/* A miss after a CAM hit must never issue CLEAR to SRAM slot zero. */
+	hw_reset();
+	hw_l2_put(0, mac, 1, 4, false);
+	hw_reg_set(RTL837x_TBL_DATA_0, 0x3000);
+	port_l2_static_mgmt(mac, 2, true);
+	CHECK(!(hw_reg_get(RTL837X_TBL_CTRL) & TBL_WRITE) && hw_l2_find(mac, 1),
+	      "lookup miss leaves slot zero alone");
+}
+
 static void t_static_mgmt(void)
 {
 	printf("[test] the management MAC pinned to the CPU port\n");
@@ -132,6 +164,7 @@ static void t_static_mgmt(void)
 	CHECK(hw_l2_find(mac, 1) != 0, "and leaves the other one");
 	port_l2_static_mgmt(mac, 3, true);
 	CHECK(hw_l2_count() == 1, "removing an entry that is not there changes nothing");
+	t_mgmt_clear();
 }
 
 static void t_flush(void)
