@@ -48,6 +48,7 @@ static __xdata uint8_t igmp_report;
 static __xdata uint16_t igmp_rports;
 static __xdata uint16_t igmp_vid;
 static __xdata uint16_t igmp_vmask;
+static __xdata uint16_t igmp_link;
 
 #ifdef IPMC_USES_L3MC
 struct ipmc_table_entry {
@@ -145,33 +146,51 @@ static void forget_routers(void)
 	igmp_rports = 0;
 }
 
-static uint16_t router_ports(uint16_t link, __xdata uint16_t learned)
+static uint16_t router_ports(__xdata uint16_t learned)
 {
 	__xdata uint8_t slot = ROUTER_VLANS, empty = ROUTER_VLANS;
 	__xdata uint16_t all = 0, current = 0;
+	/* Reports cannot populate an empty router cache. */
+	if (!learned && !igmp_rports)
+		return 0;
+
+	/* Fold live ports into the union while pruning stale queriers.
+	 * Most VLAN slots are unused. Do not rewrite them on every report. */
 	for (uint8_t i = 0; i < ROUTER_VLANS; i++) {
-		routers[i].ports &= link;
-		if (!routers[i].ports) {
+		uint16_t ports = routers[i].ports;
+		if (!ports) {
+			empty = i;
+			continue;
+		}
+		ports &= igmp_link;
+		if (!ports) {
 			empty = i;
 		} else if (routers[i].vid == igmp_vid) {
 			slot = i;
-			routers[i].ports &= igmp_vmask;
-			current = routers[i].ports;
+			ports &= igmp_vmask;
+			current = ports;
 		}
+		routers[i].ports = ports;
+		all |= ports;
 	}
 	if (learned) {
 		if (slot == ROUTER_VLANS)
 			slot = empty;
 		if (slot == ROUTER_VLANS) {
+			/* Only eviction can remove a bit from the union. A
+			 * different VLAN may still share the evicted port. */
 			slot = replace_router;
+			all = 0;
+			for (uint8_t i = 0; i < ROUTER_VLANS; i++)
+				if (i != slot)
+					all |= routers[i].ports;
 			replace_router = (replace_router + 1) % ROUTER_VLANS;
 		}
 		routers[slot].vid = igmp_vid;
 		current |= learned;
+		all |= learned;
 		routers[slot].ports = current;
 	}
-	for (uint8_t i = 0; i < ROUTER_VLANS; i++)
-		all |= routers[i].ports;
 	if (all != igmp_rports) {
 		igmp_rports = all;
 		igmp_filter();
@@ -525,7 +544,9 @@ static void igmp_forward(void)
 		if (stp_port_state(i) != IGMP_STP_FORWARDING)
 			link &= ~PORT_BIT(i);
 	pmask &= link;
-	m = router_ports(link, igmp_query ? (m & link & igmp_vmask) : 0);
+	/* Keep the packet snapshot in external RAM through router lookup. */
+	igmp_link = link;
+	m = router_ports(igmp_query ? (m & link & igmp_vmask) : 0);
 	if (igmp_report && m)
 		pmask &= m;
 	for (lag = 0; lag < 4; lag++) {
