@@ -126,10 +126,8 @@ static __code const u16_t broadcast_ipaddr[2] = {0xffff,0xffff};
 
 static __xdata struct arp_entry arp_table[UIP_ARPTAB_SIZE];
 static __xdata u16_t ipaddr[2];
-static __xdata u8_t i, c;
 
 static __xdata u8_t arptime;
-static __xdata u8_t tmpage;
 
 #define BUF   ((__xdata struct arp_hdr_i *)&uip_buf[0])
 #define BUF_O ((__xdata struct arp_hdr_o *)&uip_buf[RTL_FRAME_DESC_SIZE])
@@ -178,52 +176,37 @@ static void
 uip_arp_update(__xdata u16_t * __xdata ipaddr, __xdata struct uip_eth_addr * __xdata ethaddr)
 {
   uint8_t i;
-  /* Walk through the ARP mapping table and try to find an entry to
-     update. If none is found, the IP -> MAC address mapping is
-     inserted in the ARP table. */
-  for(i = 0; i < UIP_ARPTAB_SIZE; ++i) {
-    /* Only check those entries that are actually in use. */
-    if(arp_table[i].ipaddr[0] != 0 && arp_table[i].ipaddr[1] != 0) {
-      /* Check if the source IP address of the incoming packet matches
-         the IP address in this ARP table entry. */
-      if(ipaddr[0] == arp_table[i].ipaddr[0] && ipaddr[1] == arp_table[i].ipaddr[1]) {
-	/* An old entry found, update this and return. */
-	memcpy(arp_table[i].ethaddr.addr, ethaddr->addr, 6);
-	arp_table[i].time = arptime;
+  __xdata struct arp_entry * __xdata entry;
+  __xdata uint8_t slot, oldest;
 
-	return;
-      }
+  /* Only the whole zero address denotes an empty slot. A valid peer
+     can have a zero low word, e.g. 10.1.0.0 on a /8. */
+  if(!(ipaddr[0] | ipaddr[1]))
+    return;
+
+  /* A match after a hole still wins. Otherwise prefer the first hole
+     over the oldest mapping, keeping the first slot on an age tie.
+     Live ages are below UIP_ARP_MAXAGE, so 255 marks a known hole. */
+  slot = oldest = 0;
+  for(i = 0; i < UIP_ARPTAB_SIZE; ++i) {
+    entry = &arp_table[i];
+    if(uip_ipaddr_cmpx(ipaddr, entry->ipaddr))
+      goto refresh;
+    if(oldest == 255)
+      continue;
+    if(!(entry->ipaddr[0] | entry->ipaddr[1])) {
+      slot = i;
+      oldest = 255;
+    } else if((u8_t)(arptime - entry->time) > oldest) {
+      slot = i;
+      oldest = arptime - entry->time;
     }
   }
-
-  /* If we get here, no existing ARP table entry was found, so we
-     create one. */
-
-  /* First, we try to find an unused entry in the ARP table. */
-  for(i = 0; i < UIP_ARPTAB_SIZE; ++i) {
-    if(arp_table[i].ipaddr[0] == 0 && arp_table[i].ipaddr[1] == 0)
-      break;
-  }
-
-  /* If no unused entry is found, we try to find the oldest entry and
-     throw it away. */
-  if(i == UIP_ARPTAB_SIZE) {
-    tmpage = 0;
-    c = 0;
-    for(i = 0; i < UIP_ARPTAB_SIZE; ++i) {
-      if((u8_t)(arptime - arp_table[i].time) > tmpage) {
-	tmpage = arptime - arp_table[i].time;
-	c = i;
-      }
-    }
-    i = c;
-  }
-
-  /* Now, i is the ARP table entry which we will fill with the new
-     information. */
-  memcpy(arp_table[i].ipaddr, ipaddr, 4);
-  memcpy(arp_table[i].ethaddr.addr, ethaddr->addr, 6);
-  arp_table[i].time = arptime;
+  entry = &arp_table[slot];
+  memcpy(entry->ipaddr, ipaddr, 4);
+refresh:
+  memcpy(entry->ethaddr.addr, ethaddr->addr, 6);
+  entry->time = arptime;
 }
 /*-----------------------------------------------------------------------------------*/
 /**
@@ -427,7 +410,7 @@ uip_arp_out(void) __banked
 
     for(i = 0; i < UIP_ARPTAB_SIZE; ++i) {
       tabptr = &arp_table[i];
-      if(uip_ipaddr_cmpx(ipaddr, tabptr->ipaddr)) {
+      if(uip_ipaddr_cmpx(ipaddr, tabptr->ipaddr) && (ipaddr[0] | ipaddr[1])) {
 	break;
       }
     }
