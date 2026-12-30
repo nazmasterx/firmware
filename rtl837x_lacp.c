@@ -307,9 +307,9 @@ static void lacp_step(void)
 			continue;
 
 		if (lacp_rx_state[i] != LACP_RX_PORT_DISABLED) {
-			if (lacp_periodic[i]) {
-				lacp_periodic[i]--;
-			} else {
+			/* Send on the tick that consumes the last interval.
+			 * Active ports always start with a positive countdown. */
+			if (!--lacp_periodic[i]) {
 				lacp_periodic[i] = (lacp_partner_state[i] & LACP_STATE_TIMEOUT) ?
 					LACP_FAST_PERIODIC : LACP_SLOW_PERIODIC;
 				lacp_ntt[i] = 1;
