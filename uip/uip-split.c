@@ -44,6 +44,8 @@
 #pragma codeseg BANK1
 #pragma constseg BANK1
 
+extern __xdata bool frame_tagged;
+
 #define BUF ((__xdata struct uip_tcpip_hdr *)&uip_buf[UIP_LLH_LEN])
 #define ETH ((__xdata struct uip_eth_hdr *)&uip_buf[RTL_FRAME_DESC_SIZE])
 #define DATA (&uip_buf[UIP_LLH_LEN + UIP_TCPIP_HLEN])
@@ -83,7 +85,19 @@ uip_split_output(void) __banked
   uip_len = len2 + UIP_TCPIP_HLEN;
   BUF->len[0] = uip_len >> 8;
   BUF->len[1] = uip_len & 0xff;
-  uip_arp_out();
+  /* The first frame has already resolved both addresses. Neither the
+     route nor the peer changes between these two synchronous sends.
+     tcpip_output() shifts the MAC pair left for a management VLAN, but
+     leaves the EtherType in place. Undo that shift from the end first
+     because the source and destination overlap. */
+  if(frame_tagged) {
+    uint8_t i = RTL_FRAME_DESC_SIZE + 2 * sizeof(struct uip_eth_addr);
+    while(i > RTL_FRAME_DESC_SIZE) {
+      --i;
+      uip_buf[i] = uip_buf[i - VLAN_TAG_SIZE];
+    }
+  }
+  uip_len += sizeof(struct uip_eth_hdr);
   tcpip_output();
 }
 /*-----------------------------------------------------------------------------*/
