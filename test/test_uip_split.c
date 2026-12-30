@@ -17,13 +17,14 @@
 uint8_t uip_buf[UIP_CONF_BUFFER_ALLOC_SIZE];
 uint16_t uip_len;
 uint8_t uip_acc32[4];
+bool frame_tagged;
 
-static const uint8_t macs[12] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x05 };
+static uint8_t macs[12] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x05 };
 static uint16_t mgmt_vlan;
-static int arp_miss;
+static int arp_miss, arp_calls;
 static int nframes;
 static struct {
-	uint16_t len, iplen;
+	uint16_t len, iplen, type;
 	uint32_t seq;
 	uint8_t flags;
 	uint16_t dlen;
@@ -43,6 +44,7 @@ void uip_add32(uint8_t *op32, uint16_t op16)
 
 void uip_arp_out(void)
 {
+	arp_calls++;
 	if (arp_miss) {
 		ETHTYPE[0] = 0x08; ETHTYPE[1] = 0x06;
 		uip_len = 42;
@@ -58,6 +60,7 @@ void tcpip_output(void)
 	if (nframes >= MAXF)
 		return;
 	f[nframes].len = uip_len;
+	f[nframes].type = ((uint16_t)ETHTYPE[0] << 8) | ETHTYPE[1];
 	f[nframes].iplen = (IPH[2] << 8) | IPH[3];
 	f[nframes].seq = (uint32_t)TCPH[4] << 24 | (uint32_t)TCPH[5] << 16 | (uint32_t)TCPH[6] << 8 | TCPH[7];
 	f[nframes].flags = TCPH[13];
@@ -65,7 +68,8 @@ void tcpip_output(void)
 	memcpy(f[nframes].macs, MACS, sizeof(macs));
 	memcpy(f[nframes].data, DATA, f[nframes].dlen);
 	nframes++;
-	if (mgmt_vlan) {
+	frame_tagged = mgmt_vlan != 0;
+	if (frame_tagged) {
 		for (int i = 0; i < RTL_FRAME_DESC_SIZE - 4 + 12; i++)
 			uip_buf[i] = uip_buf[i + 4];
 		uip_buf[20] = 0x81; uip_buf[21] = 0x00;
@@ -80,7 +84,7 @@ static void build(uint8_t proto, uint8_t offset_words, uint16_t dlen, uint32_t s
 	uint16_t i;
 
 	memset(uip_buf, 0, sizeof(uip_buf));
-	nframes = 0;
+	nframes = arp_calls = 0;
 	uip_len = 40 + dlen;
 	IPH[0] = 0x45; IPH[2] = uip_len >> 8; IPH[3] = uip_len; IPH[9] = proto;
 	TCPH[4] = seq >> 24; TCPH[5] = seq >> 16; TCPH[6] = seq >> 8; TCPH[7] = seq;
@@ -99,6 +103,39 @@ static int joined(uint16_t dlen)
 			if (n >= dlen || f[k].data[i] != pat(n))
 				return 0;
 	return n == dlen;
+}
+
+/* Change both addresses between calls. Every packet needs a fresh
+ * resolution, but its two adjacent halves have the same next hop. */
+static void sweep(void)
+{
+	unsigned lookups = 0, bad = 0, packets = 0;
+	for (uint16_t len = 0; len <= 1460; len++) {
+		for (unsigned tagged = 0; tagged <= 1; tagged++) {
+			uint32_t seq = UINT32_MAX - len / 3;
+			mgmt_vlan = tagged ? 4094 : 0;
+			for (unsigned i = 0; i < sizeof(macs); i++)
+				macs[i] = pat(len + i + 13 * tagged);
+			build(UIP_PROTO_TCP, 5, len, seq);
+			uip_split_output();
+			if (nframes != (len < 2 ? 1 : 2) || !joined(len))
+				bad++;
+			for (int k = 0; k < nframes; k++) {
+				uint16_t part = k ? len / 2 : len - len / 2;
+				if (f[k].type != UIP_ETHTYPE_IP || f[k].flags != 0x18 ||
+				    memcmp(f[k].macs, macs, sizeof(macs)) ||
+				    f[k].len != 54 + part || f[k].iplen != 40 + part || f[k].seq != seq)
+					bad++;
+				seq += part;
+			}
+			packets++;
+			lookups += arp_calls;
+		}
+	}
+	mgmt_vlan = 0;
+	printf("TCP output: %u packets, %u ARP output calls, %u mismatches\n", packets, lookups, bad);
+	CHECK(!bad, "all payload sizes 0..1460, alternating native and tagged frames, retain headers and bytes");
+	CHECK(lookups == packets, "one ARP output call per original packet");
 }
 
 int main(void)
@@ -153,6 +190,15 @@ int main(void)
 	CHECK(nframes == 2 && !memcmp(f[0].macs, macs, sizeof(macs)) && !memcmp(f[1].macs, macs, sizeof(macs)),
 	      "the second half gets its MAC addresses back after a management VLAN tag moved them");
 	CHECK(f[1].len == 554 && joined(1000), "and leaves with its own length and data");
+
+	build(UIP_PROTO_TCP, 5, 1001, 1);
+	mgmt_vlan = 123;
+	arp_miss = 1;
+	uip_split_output();
+	CHECK(nframes == 1 && f[0].type == UIP_ETHTYPE_ARP && f[0].len == 42 && arp_calls == 1,
+	      "a tagged ARP miss transmits one request without a second segment");
+	arp_miss = 0;
+	sweep();
 
 	printf(fails ? "\n%d FAILED\n" : "\nALL PASS\n", fails);
 	return fails != 0;
