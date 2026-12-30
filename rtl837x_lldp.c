@@ -98,11 +98,30 @@ struct lldp_pkt {
 // the length at any point
 #define LLDP_TYPE(value) (value << 1)
 
+static uint8_t lldp_port_tlvs(__xdata uint8_t *p, uint8_t port, uint8_t lag) __reentrant;
+
 static void lldp_send_ports(uint16_t ttl, uint16_t ports) __reentrant
 {
     __xdata uint8_t *p;
     __xdata uint8_t *tail;
-    uint8_t port_position;
+    uint8_t port_position, count = 0;
+    static __xdata uint16_t groups[4];
+    uint16_t pending;
+
+    ports &= PORT_BIT(MACHINE_MAX_PORT + 1) - PORT_BIT(MACHINE_MIN_PORT);
+    if (!ports) return;
+
+    /* Read each active membership mask once before publishing any port.
+     * The count is local to this sweep. Single-port sends still stop at
+     * the first match. Shutdown needs no optional register-backed TLVs. */
+    if (ttl) {
+        pending = ports;
+        while (pending && count < 4) {
+            groups[count] = port_lag_members_get(count);
+            pending &= ~groups[count];
+            count++;
+        }
+    }
 
     lldp_set_addresses();
     lldp_set_rtl_wrapper();
@@ -132,6 +151,7 @@ static void lldp_send_ports(uint16_t ttl, uint16_t ports) __reentrant
     *p++ = ttl >> 8;
     *p++ = ttl & 0xff;
 
+    if (!ttl) goto emit;
     p += lldp_sysname(p);
     p += lldp_sysdesc(p);
 
@@ -159,6 +179,7 @@ static void lldp_send_ports(uint16_t ttl, uint16_t ports) __reentrant
         *p++ = 0; //OID length
     }
 
+emit:
     tail = p;
 
     for (uint8_t port = MACHINE_MIN_PORT; port <= MACHINE_MAX_PORT; port++) {
@@ -168,8 +189,12 @@ static void lldp_send_ports(uint16_t ttl, uint16_t ports) __reentrant
             LLDP_O->rtl_tag.pmask = HTONS((uint16_t)1 << port);
 
             p = tail;
-            p += lldp_portdesc(p, port);
-            p += lldp_port_org_tlvs(p, port);
+            if (ttl) {
+                uint8_t lag = 0;
+                while (lag < count && !(groups[lag] & PORT_BIT(port))) lag++;
+                p += lldp_portdesc(p, port);
+                p += lldp_port_tlvs(p, port, lag == count ? PORT_LAG_NONE : lag);
+            }
 
             // End of LLDPDU TLV
             *p++ = 0x00; //padding
@@ -335,9 +360,13 @@ static __xdata uint8_t *lldp_mac_phy(__xdata uint8_t *p, uint8_t port) __reentra
 
 uint8_t lldp_port_org_tlvs(__xdata uint8_t *p, uint8_t port) __banked __reentrant
 {
+    return lldp_port_tlvs(p, port, port_lag_of(port));
+}
+
+static uint8_t lldp_port_tlvs(__xdata uint8_t *p, uint8_t port, uint8_t lag) __reentrant
+{
     __xdata uint8_t *start = p;
     uint16_t v;
-    uint8_t lag;
 
     p = lldp_mac_phy(p, port);
 
@@ -346,7 +375,6 @@ uint8_t lldp_port_org_tlvs(__xdata uint8_t *p, uint8_t port) __banked __reentran
     *p++ = v >> 8;
     *p++ = v & 0xff;
 
-    lag = port_lag_of(port);
     p = lldp_org_header(p, lldp_oui_8023, LLDP_8023_SUBTYPE_LINK_AGG, 5);
     *p++ = LLDP_AGG_CAPABLE | (lag == PORT_LAG_NONE ? 0 : LLDP_AGG_ACTIVE);
     *p++ = 0;
