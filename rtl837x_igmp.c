@@ -366,7 +366,11 @@ static void igmp_learn(void)
 #ifdef DEBUG
 	print_sfr_data();
 #endif
-	idx = ((sfr_data[2] & 0xf) << 8) | sfr_data[3];
+	/* The lookup result has HIT at bit 12 and the CAM selector at
+	 * bit 13. Table commands take a contiguous 13-bit address. */
+	idx = ((uint16_t)(sfr_data[2] & 0xf) << 8) | sfr_data[3];
+	if (sfr_data[2] & 0x20)
+		idx |= 0x1000;
 	if (igmp_join) {// Join group
 		if (sfr_data[2] & 0x10) {
 			reg_read_m(RTL837x_L2_DATA_OUT_B);
