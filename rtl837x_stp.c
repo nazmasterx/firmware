@@ -952,6 +952,7 @@ static void stp_rapid_rx(uint8_t port) __reentrant
 			stp_agree |= (uint16_t)1 << port;
 			stp_newinfo |= (uint16_t)1 << port;
 		} else if (port != stp_root_port && port_timers[port]
+			   && ((stp_link_prev >> port) & 1)
 			   && !((stp_alt >> port) & 1)
 			   && !(((stp_reroot >> port) & 1) && stp_rrwhile[port])
 			   && ((STP_I->flags & BPDU_ROLE_MASK) == BPDU_ROLE_ROOT
@@ -1308,7 +1309,9 @@ void stp_timers(void) __banked
 		if (port_timers[stp_i] && ((stp_alt >> stp_i) & 1))
 			port_timers[stp_i] = 0;
 
-		if (port_timers[stp_i]) {
+		/* A silent cable is not a silent peer. Wait for sampled
+		 * carrier before learning or automatically becoming edge. */
+		if (port_timers[stp_i] && ((stp_link_prev >> stp_i) & 1)) {
 			if (!--port_timers[stp_i]) {
 				if (((stp_reroot >> stp_i) & 1) && stp_rrwhile[stp_i]) {
 					port_timers[stp_i] = stp_rrwhile[stp_i] + 1;

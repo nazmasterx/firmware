@@ -2144,6 +2144,30 @@ static void scen_port_roles(void)
 	stp_pcost[8] = 0;
 }
 
+static void scen_no_forward_without_link(void)
+{
+	struct sim_bpdu r = root_on(8), agree = root_on(3);
+
+	printf("An unconnected STP port must not pre-arm forwarding\n");
+	reset_all();
+	links_set(1 << 8);
+	secs(1);
+	bpdu_in(&r);
+	agree.flags = BPDU_ROLE_ROOT | BPDU_FLAG_AGREEMENT;
+	memcpy(agree.br_mac, PEER_MAC, 6);
+	bpdu_in(&agree);
+	check_state(3, 1, "an agreement without carrier cannot enable forwarding");
+	secs(32);
+	check_state(3, 1, "an offline port stays blocked through both forwarding delays");
+	check_state(4, 1, "silence without carrier cannot establish an edge port");
+	links_set((1 << 3) | (1 << 8));
+	secs(1);
+	check_state(3, 1, "a new carrier starts discarding");
+	bpdu_in(&r);
+	bpdu_in(&agree);
+	check_state(3, 3, "agreement after carrier is sampled is still rapid");
+}
+
 static void scen_no_tx_without_link(void)
 {
 	struct sim_bpdu r;
@@ -2720,6 +2744,7 @@ int main(int argc, char **argv)
 	scen_recent_backup();
 	scen_short_bpdu();
 	scen_port_roles();
+	scen_no_forward_without_link();
 	scen_no_tx_without_link();
 	scen_counters();
 	scen_path_cost_method();
