@@ -945,7 +945,10 @@ void handle_rx(void)
 {
 	__xdata uint8_t budget = RX_BUDGET;
 
-	while (budget--) {
+	/* Always service one frame, even if a new tick arrived during
+	 * housekeeping. Once a frame is complete, let the next idle()
+	 * service a pending tick. The caller rechecks queue occupancy. */
+	do {
 		// Check the amount of data available on the NIC/ASIC side
 		reg_read(RTL837X_REG_NIC_RX_BUFF_DATA);
 		if (!SFR_DATA_U16)
@@ -1026,7 +1029,7 @@ void handle_rx(void)
 			print_string("Unknown RX on port "); print_byte(rx_headers[3] & 0xf); write_char('\n');
 #endif
 		}
-	}
+	} while (--budget && !tick_pending);
 }
 
 
