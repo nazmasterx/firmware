@@ -161,19 +161,32 @@ static uint8_t lacp_mux_machine(uint8_t port)
 	return 1;
 }
 
+/* Membership is exclusive. Sample both ends once per mux pass,
+ * then intersect with each group's candidates. Never carry readiness
+ * across a received PDU, timer expiration or ownership change. */
+static __xdata uint16_t lacp_ready;
+static void lacp_sample_ready(void)
+{
+	/* Shift in descending order so a port never needs a variable
+	 * 16-bit shift. Physical bit positions are restored at the end. */
+	uint16_t ready = 0;
+	for (uint8_t i = MACHINE_MAX_PORT + 1; i > MACHINE_MIN_PORT; ) {
+		i--;
+		ready <<= 1;
+		if ((lacp_actor_state[i] & LACP_STATE_FULL) == LACP_STATE_FULL
+		    && (lacp_partner_state[i] & LACP_STATE_SYNC))
+			ready |= 1;
+	}
+	lacp_ready = ready << MACHINE_MIN_PORT;
+}
+
 void lacp_mux_update(void) __banked
 {
+	lacp_sample_ready();
 	for (uint8_t lag = 0; lag < LACP_NUM_LAGS; lag++) {
 		if (!lacp_lag_ports[lag])
 			continue;
-		lacp_scratch_mask = 0;
-		for (uint8_t i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
-			if (lacp_port_lag[i] != lag)
-				continue;
-			if ((lacp_actor_state[i] & LACP_STATE_FULL) == LACP_STATE_FULL
-			    && (lacp_partner_state[i] & LACP_STATE_SYNC))
-				lacp_scratch_mask |= PORT_BIT(i);
-		}
+		lacp_scratch_mask = lacp_ready & lacp_lag_ports[lag];
 		if (lacp_scratch_mask != lacp_members_last[lag]) {
 			lacp_members_last[lag] = lacp_scratch_mask;
 			port_lag_members_set(lag, lacp_scratch_mask);
