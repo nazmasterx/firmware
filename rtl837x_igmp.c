@@ -36,6 +36,7 @@ extern __xdata uint8_t uip_buf[UIP_CONF_BUFFER_ALLOC_SIZE];
 __xdata uint16_t idx;
 #define IGMP_IP_HDR		offsetof(struct igmp_pkt, hlen)
 #define IGMP_IP_IHL		0x0f
+#define IGMP_HEADER_LEN		8
 #define IGMP_GROUP_OFS		4
 #define IGMP_V3_RECORD_OFS	8
 #define IGMP_V3_RECORD_LEN	8
@@ -573,8 +574,12 @@ uint8_t igmp_packet_handler(void) __banked
 		return 1;
 	}
 	igmp_grp = IGMP_IP_HDR + igmp_vofs + ((IGMP_V->hlen & IGMP_IP_IHL) << 2);
-	igmp_query = igmp_report = 0;
-	if (uip_len > igmp_grp) {
+	/* Check the common header before a query can change forwarding.
+	 * The IPv4 version and header length share the first byte. */
+	if (IGMP_V->hlen < 0x45 || IGMP_V->hlen > 0x4f || uip_len < igmp_grp + IGMP_HEADER_LEN) {
+		uip_len = 0;
+		return 1;
+	} else {
 		igmp_query = uip_buf[igmp_grp] == IGMP_QUERY;
 		igmp_report = uip_buf[igmp_grp] == IGMP_V1_REPORT || uip_buf[igmp_grp] == IGMP_V2_REPORT
 			      || uip_buf[igmp_grp] == IGMP_V2_LEAVE || uip_buf[igmp_grp] == IGMP_V3_REPORT;

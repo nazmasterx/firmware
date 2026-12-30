@@ -539,6 +539,45 @@ int main(int argc, char **argv)
 	link_up = 0x3ff;
 	lag_members[2] = 0;
 
+	/* No partial query may change the lookup policy or install a querier.
+	 * Check both sides of the boundary with and without a VLAN tag. */
+	for (int tagged = 0; tagged <= 1; tagged++) {
+		size_t off = tagged ? offsetof(struct wire_out, igmp) : offsetof(struct wire_in, igmp);
+		igmp_enable();
+		for (unsigned bytes = 0; bytes < 8; bytes++) {
+			if (tagged)
+				build_tagged(8, 1, all_hosts, IGMP_QUERY, none);
+			else
+				build(8, all_hosts, IGMP_QUERY, none);
+			uip_len = off + bytes;
+			CHECK(igmp_packet_handler() && !uip_len && !lut && lm_act == LOOKUP_MISS_FLOOD,
+			      "partial query must leave multicast flooding enabled");
+		}
+		build(2, grp, IGMP_V2_REPORT, grp);
+		CHECK(igmp_packet_handler() && uip_len &&
+		      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PMASK_9 & ~PORT_BIT(2)),
+		      "partial query must not install a querier");
+		if (tagged)
+			build_tagged(8, 1, all_hosts, IGMP_QUERY, none);
+		else
+			build(8, all_hosts, IGMP_QUERY, none);
+		uip_len = off + 8;
+		CHECK(igmp_packet_handler() && uip_len && lut && lm_act == LOOKUP_MISS_DROP_9,
+		      "eight bytes suffice for a v1/v2 query");
+		build(2, grp, IGMP_V2_REPORT, grp);
+		CHECK(igmp_packet_handler() && uip_len &&
+		      ((struct wire_out *)&uip_buf[RTL_FRAME_DESC_SIZE])->rtl_tag.pmask == HTONS(PORT_BIT(8)),
+		      "complete query installs the querier");
+	}
+
+	igmp_enable();
+	build(8, all_hosts, IGMP_QUERY, none);
+	uip_buf[offsetof(struct wire_in, ip)] = 0x44;
+	CHECK(igmp_packet_handler() && !uip_len && !lut, "reject short IPv4 header");
+	build(8, all_hosts, IGMP_QUERY, none);
+	uip_buf[offsetof(struct wire_in, ip)] = 0x56;
+	CHECK(igmp_packet_handler() && !uip_len && !lut, "reject wrong IP version");
+
 	/* Both trunks carry both VLANs, with a different querier on each. */
 	igmp_enable();
 	build_tagged(8, 0xa002, all_hosts, IGMP_QUERY, none);
