@@ -1042,6 +1042,12 @@ void handle_tx(void)
 		}
 	}
 	for(uint8_t i = 0; i < UIP_UDP_CONNS; i++) {
+		/* An unbound socket has no timer callback. Always service the
+		 * last slot so uIP leaves its shared pointers and length in
+		 * exactly the same state as a complete walk. Recheck each
+		 * port here because callbacks may bind or release later slots. */
+		if (i + 1 < UIP_UDP_CONNS && !uip_udp_conns[i].lport)
+			continue;
 		uip_udp_periodic(i);
 		if(uip_len > 0) {
 			uip_arp_out();
