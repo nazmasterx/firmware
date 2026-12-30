@@ -504,11 +504,33 @@ static void igmp_snoop(void)
 }
 
 
-static void igmp_forward(void)
+/* One MSTP word covers the physical ports. Use the same snapshot for
+ * admission and replication, and take a fresh one on the next frame. */
+static uint16_t igmp_forwarding(void)
+{
+	__xdata uint16_t mask = machine_detected.isRTL8373 ? PMASK_9 : PMASK_6;
+	uint8_t states;
+	if (!stp_enabled)
+		return mask;
+	reg_read(RTL837X_MSTP_STATES);
+	states = SFR_DATA_0;
+	for (uint8_t p = 0; p <= MACHINE_MAX_PORT; p++) {
+		if (p == 4)
+			states = SFR_DATA_8;
+		if (p == 8)
+			states = SFR_DATA_16;
+		if ((states & 3) != IGMP_STP_FORWARDING)
+			mask &= ~PORT_BIT(p);
+		states >>= 2;
+	}
+	return mask;
+}
+
+static void igmp_forward(__xdata uint16_t forwarding)
 {
 	__xdata uint16_t i;
 	__xdata uint8_t port = ((uint8_t)HTONS(IGMP_I->rtl_tag.pmask)) & 0x0f;
-	__xdata uint16_t pmask = machine_detected.isRTL8373 ? PMASK_9 : PMASK_6;
+	__xdata uint16_t pmask;
 	__xdata uint16_t m, link;
 	__xdata uint8_t lag;
 
@@ -519,11 +541,8 @@ static void igmp_forward(void)
 	}
 	lag = port_lag_of(port);
 	m = lag == PORT_LAG_NONE ? PORT_BIT(port) : port_lag_members_get(lag);
-	pmask &= igmp_vmask & port_isolation_get(port) & ~m;
-	link = port_link_mask();
-	for (i = 0; stp_enabled && i <= MACHINE_MAX_PORT; i++)
-		if (stp_port_state(i) != IGMP_STP_FORWARDING)
-			link &= ~PORT_BIT(i);
+	pmask = igmp_vmask & port_isolation_get(port) & ~m;
+	link = port_link_mask() & forwarding;
 	pmask &= link;
 	m = router_ports(link, igmp_query ? (m & link & igmp_vmask) : 0);
 	if (igmp_report && m)
@@ -563,12 +582,12 @@ static void igmp_forward(void)
 uint8_t igmp_packet_handler(void) __banked
 {
 	__xdata uint8_t port = ((uint8_t)HTONS(IGMP_I->rtl_tag.pmask)) & 0x0f;
-	__xdata uint16_t vid;
+	__xdata uint16_t forwarding;
 
 	igmp_vofs = TRAP_RX_BODY() - TRAP_RX_HDR_SIZE;
 	if (IGMP_V->ipv4_tag != HTONS(UIP_ETHTYPE_IP) || IGMP_V->protocol != IGMP_PROTO)
 		return 0;
-	if (!MACHINE_PORT_VALID(port) || (stp_enabled && stp_port_state(port) != IGMP_STP_FORWARDING)) {
+	if (!MACHINE_PORT_VALID(port) || !((forwarding = igmp_forwarding()) & PORT_BIT(port))) {
 		uip_len = 0;
 		return 1;
 	}
@@ -579,11 +598,12 @@ uint8_t igmp_packet_handler(void) __banked
 		igmp_report = uip_buf[igmp_grp] == IGMP_V1_REPORT || uip_buf[igmp_grp] == IGMP_V2_REPORT
 			      || uip_buf[igmp_grp] == IGMP_V2_LEAVE || uip_buf[igmp_grp] == IGMP_V3_REPORT;
 	}
-	igmp_vid = port_pvid_get(port);
+	igmp_vid = 0;
+	if (igmp_vofs)
+		igmp_vid = ((uint16_t)(uip_buf[TRAP_RX_HDR_SIZE + 2] & 0x0f) << 8) | uip_buf[TRAP_RX_HDR_SIZE + 3];
+	if (!igmp_vid)
+		igmp_vid = port_pvid_get(port);
 	if (igmp_vofs) {
-		vid = ((uint16_t)(uip_buf[TRAP_RX_HDR_SIZE + 2] & 0x0f) << 8) | uip_buf[TRAP_RX_HDR_SIZE + 3];
-		if (vid)
-			igmp_vid = vid;
 		uip_buf[TRAP_RX_HDR_SIZE + 2] = (uip_buf[TRAP_RX_HDR_SIZE + 2] & 0xf0) | (igmp_vid >> 8);
 		uip_buf[TRAP_RX_HDR_SIZE + 3] = igmp_vid;
 	}
@@ -593,6 +613,6 @@ uint8_t igmp_packet_handler(void) __banked
 		return 1;
 	}
 	igmp_snoop();
-	igmp_forward();
+	igmp_forward(forwarding);
 	return 1;
 }
