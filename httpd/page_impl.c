@@ -1049,13 +1049,23 @@ void send_ports(void)
 /* A proposed group has no LAG number yet. Convert front-panel bits to
  * logical ports once, then inspect the full VLAN table, including VIDs
  * beyond the bounded /vlanlist.json response. Report the first difference. */
-void send_lag_check(uint16_t mask)
+bool send_lag_check(uint16_t mask)
 {
 	__xdata uint16_t group = 0, members = 0, untag = 0, vid, allow, phy;
 	__xdata uint8_t i, first = 1;
-	for (i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++)
-		if (mask & PORT_BIT(machine.log_to_phys_port[i] - 1))
+	/* Omit unused logical positions before translating front-panel bits. */
+	for (i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
+		uint8_t port = machine.log_to_phys_port[i];
+		if (IS_PHYS_PORT_INVALID(port) || !port || port > 9)
+			continue;
+		if (mask & PORT_BIT(port - 1)) {
 			group |= PORT_BIT(i);
+			mask &= ~PORT_BIT(port - 1);
+		}
+	}
+	/* Reject an incomplete selection before scanning the VLAN table. */
+	if (mask || !group)
+		return true;
 
 	for (vid = 1; vid < 4095; vid++) {
 		vlan_get(vid);
@@ -1107,6 +1117,7 @@ void send_lag_check(uint16_t mask)
 		char_to_html('}');
 	}
 	str_code_to_html("]}");
+	return false;
 }
 
 void send_traffic(void)

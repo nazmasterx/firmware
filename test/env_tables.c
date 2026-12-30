@@ -68,7 +68,12 @@ const struct machine machine = {
 	.sds_settings[0].sds_settings_t.ephy.type = RTL8261BE,
 	.sds_settings[1].usage = SDS_SFP,
 #endif
+#ifdef RTLP_TEST_SPARSE
+	/* Four copper ports. Both SerDes positions are unconnected. */
+	.log_to_phys_port = { NOP, NOP, NOP, NOP, 1, 2, 3, 4, NOP },
+#else
 	.log_to_phys_port = { 1, 2, 3, 4, 5, 6, 7, 8, 9 },
+#endif
 };
 struct machine_runtime machine_detected = { .isRTL8373 = RTLP_TEST_IS8373 };
 
