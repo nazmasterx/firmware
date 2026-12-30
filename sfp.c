@@ -197,6 +197,16 @@ static bool sfp_module_read(uint8_t sfp)
 }
 
 
+/* A speed command requests a new probe. Keep the last physical state
+ * until the next GPIO sample so an unplug still powers the PCS down. */
+void sfp_request_probe(uint8_t slot) __banked
+{
+	if (slot >= 2 || (sfp_pins_last & (0x01 << (slot << 2))))
+		return;
+	timer_set(&sfp_wake[slot], SFP_WAKE_TICKS);
+	sfp_wake_pending[slot] = 1;
+}
+
 void handle_sfp(void) __banked
 {
 	for (__xdata uint8_t sds = 0; sds < 2; sds++) {

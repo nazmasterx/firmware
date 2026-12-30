@@ -1168,7 +1168,7 @@ void parse_sfp(void)
 	} else {
 		goto err;
 	}
-	sfp_pins_last |= 0x1 << (slot << 2);
+	sfp_request_probe(slot);
 	handle_sfp();
 	return;
 err:
