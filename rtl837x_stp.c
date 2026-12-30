@@ -106,6 +106,7 @@ __xdata uint16_t stp_newinfo;		/* bit per port: send a BPDU at the next tick */
 __xdata uint8_t  stp_k;
 __xdata uint8_t  stp_tcn;
 __xdata uint8_t  stp_armed;
+static __xdata uint16_t stp_root_hold;	/* root guard waiting out the forwarding delays */
 __xdata uint16_t stp_agree;		/* bit per port: answer with an agreement in the next BPDU */
 __xdata uint16_t stp_rrwhile[STP_ENTITIES];	/* ticks the port still counts as a recent root port */
 __xdata uint16_t stp_rbwhile[STP_ENTITIES];	/* ticks the port still counts as a recent backup port */
@@ -935,6 +936,10 @@ static void stp_dispute_rx(uint8_t port) __reentrant
 
 static void stp_rapid_rx(uint8_t port) __reentrant
 {
+	/* A delayed Agreement for the current root does not withdraw
+	 * the superior information that tripped root guard. */
+	if ((stp_root_hold >> port) & 1)
+		return;
 	if (stp_rstp && STP_I->bpdu_type == BPDU_TYPE_RST && P2P(port)) {
 		if (port == stp_root_port
 		    && (STP_I->flags & BPDU_ROLE_MASK) == BPDU_ROLE_DESIGNATED
@@ -1083,6 +1088,8 @@ void stp_in(void) __banked
 			print_port_nl(port);
 			stp_state_set(port, STP_DISCARDING);
 		}
+		stp_root_hold |= (uint16_t)1 << port;
+		stp_agree &= ~((uint16_t)1 << port);
 		port_timers[port] = FWD_TICKS;
 		stp_pflags[port] &= ~STP_PF_OPEREDGE;
 		return;
@@ -1145,6 +1152,7 @@ static void stp_ent_reset(uint8_t e) __reentrant
 	stp_ent_bit = (uint16_t)1 << e;
 	stp_alt &= ~stp_ent_bit;
 	stp_backup &= ~stp_ent_bit;
+	stp_root_hold &= ~stp_ent_bit;
 	stp_alt_agreed &= ~stp_ent_bit;
 	stp_legacy &= ~stp_ent_bit;
 	stp_seen_stp &= ~stp_ent_bit;
@@ -1217,6 +1225,7 @@ void stp_timers(void) __banked
 		}
 
 		if (stp_link_now != stp_link_prev) {
+			stp_root_hold &= stp_link_now;
 			for (stp_i = 0; stp_i < STP_ENTITIES; stp_i++) {
 				if (!stp_ent_active(stp_i))
 					continue;
@@ -1325,6 +1334,7 @@ void stp_timers(void) __banked
 					    && !((stp_heard >> stp_i) & 1)
 					    && stp_bpdu_age[stp_i] > STP_EDGE_DELAY)
 						stp_pflags[stp_i] |= STP_PF_OPEREDGE;
+					stp_root_hold &= ~((uint16_t)1 << stp_i);
 					stp_loop_held[stp_i] = 0;
 					stp_backup &= ~((uint16_t)1 << stp_i);
 					stp_state_set(stp_i, STP_FORWARDING);

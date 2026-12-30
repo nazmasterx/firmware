@@ -1815,6 +1815,40 @@ static void scen_migrate_back(void)
 	check(last_tx[1].version == 2, "an RST BPDU after the migrate time switches it back to RSTP");
 }
 
+static void scen_root_guard_agreement(void)
+{
+	struct sim_bpdu r = root_on(8), better = root_on(3), agree = root_on(3);
+	unsigned early = 0;
+
+	printf("A late agreement must not end a root guard hold\n");
+	reset_all();
+	sim_cmd("stp port 4 guard root");
+	links_set((1 << 3) | (1 << 8));
+	secs(1);
+	bpdu_in(&r);
+	better.root_prio = better.br_prio = 0x20;
+	agree.flags = BPDU_ROLE_ROOT | BPDU_FLAG_AGREEMENT;
+	memcpy(agree.br_mac, PEER_MAC, 6);
+	bpdu_in(&agree);
+	check_state(3, 3, "an ordinary agreement still works before a guard violation");
+	bpdu_in(&better);
+	check_state(3, 1, "root guard puts the port into discarding");
+	for (unsigned t = 0; t < 30 * STP_HZ; t++) {
+		if (t % (2 * STP_HZ) == 0)
+			bpdu_in(&r);
+		if (t == 0 || t == 15 * STP_HZ) {
+			agree.flags = (t ? BPDU_ROLE_ALTBACK : BPDU_ROLE_ROOT) | BPDU_FLAG_AGREEMENT;
+			bpdu_in(&agree);
+		}
+		if (port_state(3) == 3)
+			early++;
+		tick(1);
+	}
+	check(!early, "neither agreement shortcuts the two forwarding delays");
+	check_state(3, 3, "the port recovers once both delays expire");
+	check(stp_root_port == 8, "the permitted root is unchanged");
+}
+
 static void scen_guard_acts_once(void)
 {
 	struct sim_bpdu r = rogue_on(3);
@@ -2711,6 +2745,7 @@ int main(int argc, char **argv)
 	scen_migrate_to_stp();
 	scen_migrate_back();
 	scen_legacy_root_tcn();
+	scen_root_guard_agreement();
 	scen_guard_acts_once();
 	scen_alternate_agrees();
 	scen_agreement_from_alternate();
