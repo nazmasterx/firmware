@@ -863,26 +863,20 @@ static void stp_rx_seen(uint8_t port) __reentrant
 }
 
 
-static void stp_migrate_check(uint8_t port) __reentrant
+/* Called only from the timer walk when the other protocol has been
+ * observed and the migration delay has elapsed. */
+static void stp_migrate(uint8_t port) __reentrant
 {
-	if (stp_mdelay[port]) {
-		stp_mdelay[port]--;
-		return;
-	}
-	if (!((stp_legacy >> port) & 1) && ((stp_seen_stp >> port) & 1)) {
-		stp_legacy |= (uint16_t)1 << port;
-		print_string("STP: 802.1D neighbour, sending STP on port ");
-	} else if (((stp_legacy >> port) & 1) && ((stp_seen_rstp >> port) & 1)) {
-		stp_legacy &= ~((uint16_t)1 << port);
+	if (stp_legacy & stp_ent_bit)
 		print_string("STP: RSTP neighbour, sending RSTP on port ");
-	} else {
-		return;
-	}
+	else
+		print_string("STP: 802.1D neighbour, sending STP on port ");
+	stp_legacy ^= stp_ent_bit;
 	print_port_nl(port);
-	stp_seen_stp &= ~((uint16_t)1 << port);
-	stp_seen_rstp &= ~((uint16_t)1 << port);
+	stp_seen_stp &= ~stp_ent_bit;
+	stp_seen_rstp &= ~stp_ent_bit;
 	stp_mdelay[port] = STP_MIGRATE;
-	stp_newinfo |= (uint16_t)1 << port;
+	stp_newinfo |= stp_ent_bit;
 }
 
 
@@ -1264,7 +1258,9 @@ void stp_timers(void) __banked
 		stp_reselect();
 	}
 
-	for (stp_i = 0; stp_i < STP_ENTITIES; stp_i++) {
+	/* Reuse one bit per entity throughout this 50 Hz walk, including
+	 * the high bits for aggregates. Map resets run before this loop. */
+	for (stp_i = 0, stp_ent_bit = 1; stp_i < STP_ENTITIES; stp_i++, stp_ent_bit <<= 1) {
 		if (!stp_ent_active(stp_i) || !STP_RUNS(stp_i))
 			continue;
 
@@ -1282,35 +1278,34 @@ void stp_timers(void) __banked
 			stp_rbwhile[stp_i] = (uint16_t)2 * stp_hello_s * STP_HZ;
 		else if (stp_rbwhile[stp_i])
 			stp_rbwhile[stp_i]--;
-		stp_migrate_check(stp_i);
+		if (stp_mdelay[stp_i])
+			stp_mdelay[stp_i]--;
+		else if (((stp_legacy & stp_ent_bit) ? stp_seen_rstp : stp_seen_stp) & stp_ent_bit)
+			stp_migrate(stp_i);
 
-		/* Periodic hello */
+		/* One BPDU carries the current state even when a queued update
+		 * and the periodic hello coincide. Keep the deadline independent
+		 * of early updates and preserve the root and alternate rules. */
 		if (port_hello[stp_i])
 			port_hello[stp_i]--;
-		if (!port_hello[stp_i]) {
-			port_hello[stp_i] = (uint16_t)stp_hello_s * STP_HZ;
-			/* Only designated ports announce periodically: the root port is
-			 * where our own root information comes FROM, and echoing it back
-			 * there just feeds the upstream bridge its own data (and looks
-			 * like a competing designated bridge on that segment). */
-			if (((stp_agree >> stp_i) & 1) || (!((stp_alt >> stp_i) & 1) && (stp_i != stp_root_port || stp_tcwhile[stp_i])))
-				stp_cnf_send(stp_i);
-		}
-		if ((stp_newinfo >> stp_i) & 1) {
-			stp_newinfo &= ~((uint16_t)1 << stp_i);
-			if (((stp_agree >> stp_i) & 1) || (!((stp_alt >> stp_i) & 1) && (stp_i != stp_root_port || stp_tcwhile[stp_i])))
+		if (!port_hello[stp_i] || (stp_newinfo & stp_ent_bit)) {
+			if (!port_hello[stp_i])
+				port_hello[stp_i] = (uint16_t)stp_hello_s * STP_HZ;
+			stp_newinfo &= ~stp_ent_bit;
+			if ((stp_agree & stp_ent_bit) || (!(stp_alt & stp_ent_bit)
+			    && (stp_i != stp_root_port || stp_tcwhile[stp_i])))
 				stp_cnf_send(stp_i);
 		}
 
 		/* Promote a port out of blocking once its listen period expires
 		 * with no reason to stay blocked (no better root heard: we are
 		 * the designated bridge on that port). */
-		if (port_timers[stp_i] && ((stp_alt >> stp_i) & 1))
+		if (port_timers[stp_i] && (stp_alt & stp_ent_bit))
 			port_timers[stp_i] = 0;
 
 		if (port_timers[stp_i]) {
 			if (!--port_timers[stp_i]) {
-				if (((stp_reroot >> stp_i) & 1) && stp_rrwhile[stp_i]) {
+				if ((stp_reroot & stp_ent_bit) && stp_rrwhile[stp_i]) {
 					port_timers[stp_i] = stp_rrwhile[stp_i] + 1;
 				} else if (stp_state_get(stp_i) == STP_DISCARDING) {
 					stp_state_set(stp_i, STP_LEARNING);
@@ -1322,11 +1317,11 @@ void stp_timers(void) __banked
 					 * that port never received one. Once the hold expires,
 					 * recover auto-edge before the forwarding timer stops. */
 					if (stp_loop_held[stp_i] && (stp_pflags[stp_i] & STP_PF_AUTOEDGE)
-					    && !((stp_heard >> stp_i) & 1)
+					    && !(stp_heard & stp_ent_bit)
 					    && stp_bpdu_age[stp_i] > STP_EDGE_DELAY)
 						stp_pflags[stp_i] |= STP_PF_OPEREDGE;
 					stp_loop_held[stp_i] = 0;
-					stp_backup &= ~((uint16_t)1 << stp_i);
+					stp_backup &= ~stp_ent_bit;
 					stp_state_set(stp_i, STP_FORWARDING);
 					print_string("STP: port forwarding ");
 					print_port_nl(stp_i);
@@ -1334,7 +1329,7 @@ void stp_timers(void) __banked
 				}
 			} else if ((stp_pflags[stp_i] & STP_PF_AUTOEDGE)
 			           && !stp_loop_held[stp_i]
-			           && !((stp_heard >> stp_i) & 1)
+			           && !(stp_heard & stp_ent_bit)
 			           && stp_bpdu_age[stp_i] > STP_EDGE_DELAY) {
 				/* Auto edge: nothing talks (R)STP on this port - it is
 				 * host-facing, go to forwarding without the full wait. */
