@@ -60,6 +60,10 @@ stp:
 $(BUILDDIR):
 	mkdir -p $(BUILDDIR)
 
+TESTS += $(BUILDDIR)/test_mgmt_key
+$(BUILDDIR)/test_mgmt_key: test_mgmt_key.c $(TABLE_ENV) hw_mock.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS) -Wl,--wrap=reg_write
+
 # cmd_editor.c is compiled UNMODIFIED from the firmware tree.
 $(BUILDDIR)/test_cmd_editor: test_cmd_editor.c support.c $(SRCROOT)/cmd_editor.c | $(BUILDDIR)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
