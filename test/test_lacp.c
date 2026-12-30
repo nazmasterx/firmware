@@ -219,6 +219,56 @@ static int failures;
 static const uint8_t SYS_A[MAC_ADDR_LEN] = {0x02,0xaa,0xaa,0xaa,0xaa,0x01};
 static const uint8_t SYS_B[MAC_ADDR_LEN] = {0x02,0xbb,0xbb,0xbb,0xbb,0x02};
 
+/* A 50 Hz LACP tick spans four system ticks. Keep the peer current
+ * throughout the slow period, with a fresh echo to avoid extra sends. */
+static void periodic_deadlines(void)
+{
+	const uint8_t ready = P_ACT|P_AGG|P_SYNC;
+	ticks = 0xffb0; /* cross the 16-bit timer wrap during the first period */
+	lacp_lag_set(0, 1);
+	step(4);
+	partner_frame(0, SYS_A, ready|P_TO, 1);
+	step(4); /* drain the new actor notification */
+	int count = tx_count[0], first = 2;
+	while (first < LACP_FAST_PERIODIC + 2 && tx_count[0] == count) {
+		step(4);
+		first++;
+	}
+	CHECK(first == LACP_FAST_PERIODIC && tx_count[0] == count + 1,
+	      "LACP fast deadline survives timer wrap without one extra tick");
+
+	/* The pending fast interval finishes before slow periodic takes over. */
+	partner_frame(0, SYS_A, ready, 1);
+	count = tx_count[0];
+	int fast = 0;
+	while (fast < LACP_FAST_PERIODIC + 2 && tx_count[0] == count) {
+		step(4);
+		fast++;
+	}
+	CHECK(fast == LACP_FAST_PERIODIC && tx_count[0] == count + 1,
+	      "LACP fast rearm uses the full configured interval exactly once");
+	count = tx_count[0];
+	int slow = 0;
+	while (slow < LACP_SLOW_PERIODIC + 2 && tx_count[0] == count) {
+		if (slow % LACP_FAST_PERIODIC == 0)
+			partner_frame(0, SYS_A, ready, 1);
+		step(4);
+		slow++;
+	}
+	printf("LACP periodic steps: first %d, fast %d, slow %d\n", first, fast, slow);
+	CHECK(slow == LACP_SLOW_PERIODIC && tx_count[0] == count + 1 && hw_members == 1,
+	      "LACP slow rearm sends once at the deadline with no membership loss");
+
+	partner_frame(0, SYS_A, ready|P_TO, 1);
+	count = tx_count[0];
+	step(4 * (LACP_FAST_PERIODIC - 8));
+	ticks += 4 * 8;
+	lacp_timers();
+	lacp_timers();
+	CHECK(tx_count[0] == count + 1, "LACP fast request during slow period catches up once");
+	lacp_lag_set(0, 0);
+}
+
 int main(int argc, char **argv)
 {
 	verbose = (argc > 1 && !strcmp(argv[1], "-v"));
@@ -344,6 +394,8 @@ int main(int argc, char **argv)
 	CHECK(lacpEnabled == 0 && hw_members_lag[2] == 0
 	      && hw_rma_reg == RTL837X_RMA2_CONF && hw_rma_act == RTL837X_RMA_ACT_DROP,
 	      "T13 last LAG removed: engine off, trunk drained, address dropped");
+
+	periodic_deadlines();
 
 	/* T14: while the engine runs, the slow-protocols address is trapped to
 	 * the CPU. The trap keys on the address alone, so delivery needs no L2
