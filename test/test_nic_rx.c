@@ -261,12 +261,65 @@ static void t_dma_failure(void)
 	}
 }
 
+/* The descriptor address never wraps. Only a payload following the last
+ * descriptor may start exactly at the ring limit. Exercise both APIs at
+ * every byte offset, including misalignments and values beyond the ring. */
+static void t_dma_domain(void)
+{
+	uint32_t headers = 0, packets = 0, lengths = 0;
+
+	printf("[test] all 65536 descriptor offsets, payload offsets and lengths\n");
+	fixture_reset();
+	for (uint32_t ptr = 0; ptr <= UINT16_MAX; ptr++) {
+		bool aligned = ptr % 8 == 0;
+		bool header = aligned && ptr < RTL837X_NIC_RX_RING_BYTES;
+		bool packet = aligned && ptr <= RTL837X_NIC_RX_RING_BYTES;
+
+		request_count = 0;
+		check(nic_rx_header(ptr) == header && request_count == header,
+		      "only aligned in-ring descriptors issue a transfer");
+		if (header) {
+			headers++;
+			check(requests[0].buffer == rx_headers && requests[0].ring == ptr
+			      && requests[0].words == 1, "descriptor DMA keeps its exact offset and size");
+		}
+
+		request_count = 0;
+		rx_headers[4] = 9;
+		rx_headers[5] = 0;
+		check(nic_rx_packet(destination.data, ptr) == packet && request_count == packet,
+		      "only aligned in-ring or exact-end payloads issue a transfer");
+		if (packet) {
+			packets++;
+			check(requests[0].buffer == destination.data && requests[0].words == 2
+			      && requests[0].ring == ptr % RTL837X_NIC_RX_RING_BYTES,
+			      "only the exact-end payload wraps to zero");
+		}
+	}
+	for (uint32_t len = 0; len <= UINT16_MAX; len++) {
+		bool ok = len > 0 && len <= UIP_CONF_BUFFER_SIZE;
+		request_count = 0;
+		rx_headers[4] = len;
+		rx_headers[5] = len >> 8;
+		check(nic_rx_packet(destination.data, 0) == ok && request_count == ok,
+		      "only supported lengths issue a transfer");
+		if (ok) {
+			lengths++;
+			check(requests[0].words == (len + 7) / 8, "the word count rounds up exactly");
+		}
+	}
+	check(guards_intact(), "all transfers preserve both guards");
+	printf("  %u descriptor positions, %u payload positions, %u lengths admitted\n",
+	       (unsigned)headers, (unsigned)packets, (unsigned)lengths);
+}
+
 int main(void)
 {
 	t_last_descriptor();
 	t_payload_layouts();
 	t_maximum_frames();
 	t_invalid_frames();
+	t_dma_domain();
 	t_dma_failure();
 	if (failures) {
 		printf("%d NIC RX check(s) failed\n", failures);
