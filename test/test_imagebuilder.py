@@ -1,4 +1,4 @@
-"""Check the end of packed code before fileadder places the web assets."""
+"""Exercise imagebuilder with sparse linker images and known packed offsets."""
 from pathlib import Path
 import subprocess
 import sys
@@ -7,31 +7,51 @@ import tempfile
 builder = Path(sys.argv[1]).resolve()
 
 
-def check(bank, length, limit, expected):
+def check(offset, limit, expected, value=0x5a):
+    """Place one byte at offset and expect a packed address or a diagnostic."""
     with tempfile.TemporaryDirectory() as tmp:
         src, dst = Path(tmp) / "code.img", Path(tmp) / "code.bin"
-        # Same virtual addresses as the linker. Bank 1 starts at 0x14000.
-        data = bytearray(0x4000 + bank * 0x10000 + length)
-        data[0] = 2
-        data[-1] = 0x5a
-        src.write_bytes(data)
-        args = [builder, "-i", src]
+        with src.open("wb") as image:
+            image.write(b"\x02")  # LJMP
+            image.seek(offset)
+            image.write(bytes([value]))
+            if 0x3ffd <= offset < 0x4000:
+                image.truncate(0x4000)
+
+        args = [builder]
         if limit is not None:
             args.extend(["-l", limit])
-        result = subprocess.run([*args, dst], capture_output=True, text=True)
-        if expected:
-            assert result.returncode == 0, result.stderr
-            last = 0x4000 + (bank - 1) * 0xc000 + length - 1
-            assert dst.read_bytes()[last] == 0x5a
+        result = subprocess.run([*args, "-i", src, dst], capture_output=True, text=True)
+        log = result.stdout + result.stderr
+        if isinstance(expected, str):
+            assert result.returncode > 0 and expected in log, log
+            assert not dst.exists(), log
         else:
-            assert result.returncode != 0 and not dst.exists(), result.stdout
-            assert "past packed code limit" in result.stderr, result.stderr
+            assert result.returncode == 0, log
+            assert dst.read_bytes()[expected] == value, log
 
 
-check(4, 0x5100, "262144", True)    # partial final bank
-check(5, 0xc000, "0x40000", True)   # exact fit
-check(5, 0xc000, "0x3ffff", False)  # one byte too large
-check(6, 1, "262144", False)        # first byte in the web area
-check(6, 1, "0x40001", True)        # limit is supplied by the build
-check(6, 1, None, True)             # legacy command line
-print("All six packed code boundary checks passed")
+# Bank 0 shifts forward by two bytes for the header.
+check(0x100, "0x4000", "Incomplete bank 0")
+check(0x3ffd, "0x4000", 0x3fff)
+check(0x3ffe, "0x4000", "Bank 0: code segment too large at 0x3ffe")
+check(0x3fff, "0x4000", "Bank 0: code segment too large at 0x3fff")
+
+# Gaps and output padding do not count towards the packed limit.
+check(0x490ff, "262144", 0x2d0ff)
+check(0x5ffff, "0x40000", 0x3ffff)
+check(0x5ffff, "0x3ffff", "Bank 5 ends at 0x40000, past packed code limit 0x3ffff")
+check(0x60000, "262144", "Bank 5: code segment too large at 0x60000")
+check(0x64000, "262144", "Bank 6 ends at 0x40001, past packed code limit 0x40000")
+check(0x64000, "262144", "past packed code limit", value=0)
+check(0x64000, "262145", 0x40000)
+check(0x64000, None, 0x40000)  # Legacy invocation
+check(0x3fffff, "0x400000", 0x2f7fff)  # Last byte of the 4 MiB input
+
+check(0x400000, "0x400000", "File too large")  # One byte past the input ceiling
+check(0x3f3fff, "0x400000", "Bank 62: code segment too large at 0x3f3fff")
+
+for invalid in ("", "-1", "123junk", "0x3fff", "0x400001"):
+    check(0x3ffd, invalid, "Invalid packed code limit")
+
+print("All 20 imagebuilder boundary checks passed")
