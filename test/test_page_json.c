@@ -279,7 +279,14 @@ static void t_status_counters(void)
 	hw_counter_set(0, STAT_COUNTER_TX_PKTS, 0x100000005ULL);
 	hw_counter_set(0, STAT_COUNTER_RX_PKTS, 0x00000000000000ffULL);
 	hw_counter_set(1, STAT_COUNTER_TX_PKTS, 0x00000001ffffffffULL);
+	hw_counter_set(0, STAT_COUNTER_ERR_PKTS, 0x1234abcd89abcdefULL);
 	send_traffic();
+	printf("      %lu register reads and %lu selections for %u ports\n",
+	       hw_reads, hw_writes, MACHINE_MAX_PORT - MACHINE_MIN_PORT + 1);
+	CHECK(hw_writes == 3u * (MACHINE_MAX_PORT - MACHINE_MIN_PORT + 1),
+	      "one selection each for TX, RX and the paired error counters");
+	CHECK(has("\"txB\":\"0x89abcdef\"") && has("\"rxB\":\"0x1234abcd\""),
+	      "TX errors use the low half and RX errors use the high half");
 	CHECK(has("\"txG\":\"0x100000005\""), "a counter past 2^32 keeps the zeros of its low word");
 	CHECK(has("\"rxG\":\"0xff\""), "a small counter stays short");
 	CHECK(has("\"txG\":\"0x1ffffffff\""), "a low word of all ones");
